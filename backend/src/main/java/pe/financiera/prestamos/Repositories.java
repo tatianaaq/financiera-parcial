@@ -30,7 +30,7 @@ interface ClientRepository extends JpaRepository<Client,Long>{
 }
 interface LoanRepository extends JpaRepository<Loan,Long>{
  @EntityGraph(attributePaths={"client","agency","createdBy","company"}) List<Loan> findAllByOrderByIdDesc();
- @EntityGraph(attributePaths={"client","agency","createdBy","company"}) List<Loan> findByAgencyIdOrderByIdDesc(Long agencyId);
+ @EntityGraph(attributePaths={"client","agency","createdBy","company"}) List<Loan> findByAgency_IdOrderByIdDesc(Long agencyId);
  @Query("select coalesce(sum(l.outstandingPrincipal),0) from Loan l where l.client.id=:id and l.status='ACTIVO'") java.math.BigDecimal pendingCapital(@Param("id") Long id);
  @Query("select coalesce(sum(l.outstandingPrincipal),0) from Loan l where l.client.dni=:dni and l.status='ACTIVO'") java.math.BigDecimal pendingCapitalByDni(@Param("dni") String dni);
  @Query("select coalesce(sum(l.principal),0) from Loan l where l.responsibleDni=:dni and l.status='ACTIVO'") java.math.BigDecimal pendingOriginalCapitalByDni(@Param("dni") String dni);
@@ -38,23 +38,24 @@ interface LoanRepository extends JpaRepository<Loan,Long>{
  @Query("select coalesce(sum(l.principal),0) from Loan l where l.agency.id=:agencyId and l.status='ACTIVO'")
  java.math.BigDecimal activeOriginalCapitalByAgency(@Param("agencyId") Long agencyId);
  @Lock(LockModeType.PESSIMISTIC_WRITE) @Query("select l from Loan l where l.id=:id") Optional<Loan> findByIdForUpdate(@Param("id") Long id);
- List<Loan> findByClientIdAndStatus(Long clientId,String status);
- List<Loan> findByClientIdOrderByIdDesc(Long clientId);
+ @Query("select l from Loan l where l.client.id=:clientId order by l.id desc") List<Loan> findByClientIdOrderByIdDesc(@Param("clientId") Long clientId);
+ @Query("select l from Loan l where l.client.id=:clientId and l.status=:status") List<Loan> findByClientIdAndStatus(@Param("clientId") Long clientId,@Param("status") String status);
  @Query("select l from Loan l where l.client.dni=:dni and l.status=:status") List<Loan> findByClientDniAndStatus(@Param("dni") String dni,@Param("status") String status);
  @Query("select l from Loan l where l.client.id=:clientId and l.agency.id=:agencyId order by l.id desc") List<Loan> findByClientAndAgency(@Param("clientId") Long clientId,@Param("agencyId") Long agencyId);
 }
 interface InstallmentRepository extends JpaRepository<Installment,Long>{
 
- List<Installment> findByLoanIdOrderByNumber(Long loanId);
+@Query("select i from Installment i where i.loan.id = :loanId order by i.number")
+List<Installment> findByLoanIdOrderByNumber(@Param("loanId") Long loanId);
 
- List<Installment> findByLoanIdInOrderByDueDate(Collection<Long> ids);
+@Query("select i from Installment i where i.loan.id in :ids order by i.dueDate")
+List<Installment> findByLoanIdInOrderByDueDate(@Param("ids") Collection<Long> ids);
 
  @Lock(LockModeType.PESSIMISTIC_WRITE)
  @Query("select i from Installment i join fetch i.loan where i.id=:id")
  Optional<Installment> findByIdForUpdate(@Param("id") Long id);
 }
-interface PaymentRepository extends JpaRepository<Payment,Long>{ List<Payment> findAllByOrderByIdDesc(); List<Payment> findByLoanIdOrderByPaidAtDesc(Long id); boolean existsByMethodAndReference(String method,String reference); }
-interface AllocationRepository extends JpaRepository<PaymentAllocation,Long>{}
+interface PaymentRepository extends JpaRepository<Payment,Long>{ List<Payment> findAllByOrderByIdDesc(); @Query("select p from Payment p where p.loan.id=:loanId order by p.paidAt desc") List<Payment> findByLoanIdOrderByPaidAtDesc(@Param("loanId") Long loanId); boolean existsByMethodAndReference(String method,String reference); }interface AllocationRepository extends JpaRepository<PaymentAllocation,Long>{}
 
 interface CompanyRepository extends JpaRepository<Company,Long>{ Optional<Company> findByRuc(String ruc); }
 interface DocumentLinkRepository extends JpaRepository<DocumentLink,Long>{ Optional<DocumentLink> findByDocumentNumber(String documentNumber); }

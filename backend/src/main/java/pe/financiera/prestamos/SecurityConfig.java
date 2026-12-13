@@ -27,7 +27,7 @@ class SecurityConfig {
   CorsConfiguration configuration=new CorsConfiguration();
   configuration.setAllowedOrigins(Arrays.stream(allowedOrigins.split(",")).map(String::trim).filter(origin->!origin.isEmpty()).toList());
   configuration.setAllowedMethods(List.of("GET","POST","PUT","PATCH","DELETE","OPTIONS"));
-  configuration.setAllowedHeaders(List.of("Authorization","Content-Type","Accept","Origin"));
+  configuration.setAllowedHeaders(List.of("Authorization","Content-Type","Accept","Origin","x-signature","x-request-id"));
   configuration.setAllowCredentials(false);
   UrlBasedCorsConfigurationSource source=new UrlBasedCorsConfigurationSource();
   source.registerCorsConfiguration("/api/**",configuration);
@@ -35,7 +35,13 @@ class SecurityConfig {
  }
  @Bean SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
   return http.cors(Customizer.withDefaults()).csrf(c->c.disable()).headers(h->h.frameOptions(f->f.sameOrigin()))
-   .authorizeHttpRequests(a->a.requestMatchers("/","/index.html","/favicon.ico","/h2-console/**").permitAll().requestMatchers(HttpMethod.OPTIONS,"/api/**").permitAll().requestMatchers("/api/admin/**").hasRole("ADMIN").requestMatchers("/api/**").authenticated().anyRequest().permitAll())
+   .authorizeHttpRequests(a->a
+    .requestMatchers("/","/index.html","/favicon.ico","/h2-console/**").permitAll()
+    .requestMatchers(HttpMethod.OPTIONS,"/api/**").permitAll()
+    .requestMatchers(HttpMethod.POST,"/api/mercadopago/webhook").permitAll()
+    .requestMatchers("/api/admin/**").hasRole("ADMIN")
+    .requestMatchers("/api/**").authenticated()
+    .anyRequest().permitAll())
    .httpBasic(Customizer.withDefaults()).build();
  }
  @Bean @Order(1) @ConditionalOnProperty(name="app.seed.enabled",havingValue="true") CommandLineRunner seed(AgencyRepository agencies,UserRepository users,PasswordEncoder encoder,

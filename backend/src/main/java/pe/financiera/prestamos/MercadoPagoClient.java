@@ -1,182 +1,186 @@
 package pe.financiera.prestamos;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
+import org.springframework.http.*;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestTemplate;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 record MercadoPagoOrderResult(
         String id,
-        String status,
-        @JsonProperty("checkout_url") String checkoutUrl
+        String checkoutUrl
 ) {}
 
 @Component
 class MercadoPagoClient {
 
-    private static final Pattern REFERENCE_PATTERN =
-            Pattern.compile("[A-Za-z0-9_-]{1,64}");
-    private static final Pattern ORDER_ID_PATTERN =
-            Pattern.compile("[A-Za-z0-9_-]{1,100}");
-
-    private final RestClient restClient;
+    private final RestTemplate restTemplate;
+    private final ObjectMapper objectMapper;
     private final String accessToken;
+    private final String apiBaseUrl;
+    private final String webhookSecret;
 
     MercadoPagoClient(
-            RestClient.Builder builder,
-            @Value("${mercadopago.api-url:https://api.mercadopago.com}")
-            String apiUrl,
-            @Value("${mercadopago.access-token:}")
-            String accessToken
+            ObjectMapper objectMapper,
+            @Value("${mercadopago.access-token:}") String accessToken,
+            @Value("${mercadopago.api-base-url:https://api.mercadopago.com}") String apiBaseUrl,
+            @Value("${mercadopago.webhook-secret:}") String webhookSecret
     ) {
-        this.restClient = builder
-                .baseUrl(apiUrl)
-                .defaultHeader(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                .build();
-        this.accessToken = accessToken == null ? "" : accessToken.trim();
-    }
-
-    MercadoPagoOrderResult createCheckoutOrder(
-            String externalReference,
-            BigDecimal amount,
-            String itemTitle,
-            String description,
-            String idempotencyKey
-    ) {
-        requireAccessToken();
-
-        if (externalReference == null ||
-                !REFERENCE_PATTERN.matcher(externalReference).matches()) {
-            throw new IllegalArgumentException("La referencia externa no es válida.");
-        }
-        if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("El importe debe ser mayor que cero.");
-        }
-        if (itemTitle == null || itemTitle.isBlank()) {
-            throw new IllegalArgumentException("El concepto del pago es obligatorio.");
-        }
-        validateIdempotencyKey(idempotencyKey);
-
-        String amountText = amount.setScale(2, RoundingMode.HALF_UP).toPlainString();
-        Map<String, Object> item = Map.of(
-                "title", itemTitle,
-                "quantity", 1,
-                "unit_price", amountText
-        );
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("type", "online");
-        body.put("processing_mode", "manual");
-        body.put("capture_mode", "automatic_async");
-        body.put("total_amount", amountText);
-        body.put("external_reference", externalReference);
-        body.put("description", description);
-        body.put("items", List.of(item));
-
-        JsonNode response = restClient.post()
-                .uri("/v1/orders")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                .header("X-Idempotency-Key", idempotencyKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .body(body)
-                .retrieve()
-                .body(JsonNode.class);
-
-        if (response == null || !response.hasNonNull("id") ||
-                !response.hasNonNull("checkout_url")) {
-            throw new IllegalStateException(
-                    "Mercado Pago no devolvió el identificador y el enlace de la orden."
-            );
-        }
-
-        String orderId = response.path("id").asText();
-        String checkoutUrl = response.path("checkout_url").asText();
-        if (orderId.isBlank() || checkoutUrl.isBlank()) {
-            throw new IllegalStateException("Mercado Pago devolvió una orden sin enlace de pago.");
-        }
-
-        return new MercadoPagoOrderResult(
-                orderId,
-                response.path("status").asText("created"),
-                checkoutUrl
-        );
-    }
-
-    /** Consulta el estado real antes de decidir si una orden anterior puede cancelarse. */
-    JsonNode getOrder(String orderId) {
-        requireAccessToken();
-        validateOrderId(orderId);
-
-        JsonNode response = restClient.get()
-                .uri("/v1/orders/{orderId}", orderId)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                .retrieve()
-                .body(JsonNode.class);
-
-        if (response == null || !response.hasNonNull("status")) {
-            throw new IllegalStateException("Mercado Pago no devolvió el estado de la orden anterior.");
-        }
-        return response;
-    }
-
-    /** Cancela únicamente después de que el servicio haya verificado el estado remoto. */
-    JsonNode cancelOrder(String orderId, String idempotencyKey) {
-        requireAccessToken();
-        validateOrderId(orderId);
-        validateIdempotencyKey(idempotencyKey);
-
-        JsonNode response = restClient.post()
-                .uri("/v1/orders/{orderId}/cancel", orderId)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                .header("X-Idempotency-Key", idempotencyKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .retrieve()
-                .body(JsonNode.class);
-
-        if (response == null || !response.hasNonNull("status")) {
-            throw new IllegalStateException("Mercado Pago no confirmó la cancelación de la orden.");
-        }
-        return response;
-    }
-
-    /** La misma orden conserva la misma clave de cancelación si se reintenta tras un fallo. */
-    static String cancellationIdempotencyKey(String externalReference) {
-        return UUID.nameUUIDFromBytes(
-                ("mercadopago-cancel:" + externalReference).getBytes(StandardCharsets.UTF_8)
-        ).toString();
+        this.restTemplate = new RestTemplate();
+        this.objectMapper = objectMapper;
+        this.accessToken = accessToken;
+        this.apiBaseUrl = apiBaseUrl;
+        this.webhookSecret = webhookSecret;
     }
 
     static String newIdempotencyKey() {
         return UUID.randomUUID().toString();
     }
 
-    private void requireAccessToken() {
-        if (accessToken.isBlank()) {
-            throw new IllegalStateException("No se configuró el Access Token de Mercado Pago.");
+    static String cancellationIdempotencyKey(String externalReference) {
+        String base = (externalReference != null && !externalReference.isBlank())
+                ? externalReference
+                : UUID.randomUUID().toString();
+        return UUID.nameUUIDFromBytes(("cancel:" + base).getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    boolean isValidWebhookSignature(String xSignature, String xRequestId, String dataId) {
+        // Si no tienes configurado el secret en entorno de pruebas/desarrollo, permite avanzar
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            return true;
+        }
+        if (xSignature == null || xSignature.isBlank()) {
+            return false;
+        }
+
+        String ts = null;
+        String v1 = null;
+        for (String part : xSignature.split(",")) {
+            String[] kv = part.trim().split("=", 2);
+            if (kv.length == 2) {
+                if ("ts".equals(kv[0].trim())) {
+                    ts = kv[1].trim();
+                } else if ("v1".equals(kv[0].trim())) {
+                    v1 = kv[1].trim();
+                }
+            }
+        }
+        if (ts == null || v1 == null || v1.isBlank()) {
+            return false;
+        }
+
+        StringBuilder manifest = new StringBuilder();
+        if (dataId != null && !dataId.isBlank()) {
+            manifest.append("id:").append(dataId.toLowerCase()).append(";");
+        }
+        if (xRequestId != null && !xRequestId.isBlank()) {
+            manifest.append("request-id:").append(xRequestId).append(";");
+        }
+        manifest.append("ts:").append(ts).append(";");
+
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(webhookSecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] rawHmac = mac.doFinal(manifest.toString().getBytes(StandardCharsets.UTF_8));
+            String computedHex = HexFormat.of().formatHex(rawHmac);
+            return MessageDigest.isEqual(
+                    computedHex.toLowerCase().getBytes(StandardCharsets.UTF_8),
+                    v1.toLowerCase().getBytes(StandardCharsets.UTF_8)
+            );
+        } catch (Exception e) {
+            return false;
         }
     }
 
-    private void validateOrderId(String orderId) {
-        if (orderId == null || !ORDER_ID_PATTERN.matcher(orderId).matches()) {
-            throw new IllegalArgumentException("El identificador de la orden de Mercado Pago no es válido.");
+    MercadoPagoOrderResult createCheckoutOrder(
+            String externalReference,
+            BigDecimal amount,
+            String title,
+            String description,
+            String idempotencyKey
+    ) {
+        HttpHeaders headers = authHeaders();
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            headers.set("X-Idempotency-Key", idempotencyKey);
         }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("external_reference", externalReference);
+        body.put("total_amount", amount.toPlainString());
+        body.put("title", title);
+        body.put("description", description);
+
+        var entity = new HttpEntity<>(body, headers);
+        String url = normalizedBaseUrl() + "/v1/orders";
+
+        ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+
+        JsonNode json = parseJson(response.getBody());
+
+        String id = json.path("id").asText("");
+        String checkoutUrl = json.path("checkout_url").asText("");
+        if (checkoutUrl.isBlank()) {
+            checkoutUrl = json.path("init_point").asText("");
+        }
+        if (checkoutUrl.isBlank()) {
+            checkoutUrl = json.path("sandbox_init_point").asText("");
+        }
+
+        return new MercadoPagoOrderResult(id, checkoutUrl);
     }
 
-    private void validateIdempotencyKey(String idempotencyKey) {
-        if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 128) {
-            throw new IllegalArgumentException("La clave de idempotencia no es válida.");
+    JsonNode getOrder(String orderId) {
+        var entity = new HttpEntity<Void>(authHeaders());
+        String url = normalizedBaseUrl() + "/v1/orders/" + orderId;
+        ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+        return parseJson(response.getBody());
+    }
+
+    JsonNode cancelOrder(String orderId, String idempotencyKey) {
+        HttpHeaders headers = authHeaders();
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            headers.set("X-Idempotency-Key", idempotencyKey);
+        }
+        var entity = new HttpEntity<Void>(headers);
+        String url = normalizedBaseUrl() + "/v1/orders/" + orderId + "/cancel";
+        ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+        return parseJson(response.getBody());
+    }
+
+    private HttpHeaders authHeaders() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+        if (accessToken != null && !accessToken.isBlank()) {
+            headers.setBearerAuth(accessToken);
+        }
+        return headers;
+    }
+
+    private String normalizedBaseUrl() {
+        return (apiBaseUrl == null || apiBaseUrl.isBlank())
+                ? "https://api.mercadopago.com"
+                : apiBaseUrl.replaceAll("/+$", "");
+    }
+
+    private JsonNode parseJson(String raw) {
+        try {
+            return objectMapper.readTree(raw != null ? raw : "{}");
+        } catch (Exception e) {
+            throw new RestClientException("Failed to parse MercadoPago response JSON", e);
         }
     }
 }

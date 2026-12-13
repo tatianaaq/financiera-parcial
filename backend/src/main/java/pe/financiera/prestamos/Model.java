@@ -21,6 +21,11 @@ import java.time.LocalDate;
  boolean enabled=true;
  AppUser(){}
  AppUser(String u,String p,String r,Agency a){username=u;password=p;role=r;agency=a;}
+ public Long getId(){return id;}
+ public String getUsername(){return username;}
+ public String getRole(){return role;}
+ public Agency getAgency(){return agency;}
+ public Long getAgencyId(){return agency!=null?agency.id:null;}
 }
 @Entity @Table(name="clients",uniqueConstraints={@UniqueConstraint(name="uk_client_agency_dni",columnNames={"agency_id","dni"}),@UniqueConstraint(name="uk_client_dni_global",columnNames={"dni"})}) class Client {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
@@ -65,6 +70,17 @@ import java.time.LocalDate;
    if(borrowerName==null)borrowerName=client.names+" "+client.surnames;
   }
  }
+ public Long getId(){return id;}
+ public Agency getAgency(){return agency;}
+ public Long getAgencyId(){return agency!=null?agency.id:null;}
+ public AppUser getCreatedBy(){return createdBy;}
+ public BigDecimal getPrincipal(){return principal;}
+ public BigDecimal getOutstandingPrincipal(){return outstandingPrincipal;}
+ public void setOutstandingPrincipal(BigDecimal v){this.outstandingPrincipal=v;}
+ public BigDecimal getPrincipalBalance(){return outstandingPrincipal;}
+ public void setPrincipalBalance(BigDecimal v){this.outstandingPrincipal=v;}
+ public String getStatus(){return status;}
+ public void setStatus(String status){this.status=status;}
 }
 @Entity @Table(name="installments") class Installment {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
@@ -74,7 +90,31 @@ import java.time.LocalDate;
  BigDecimal principalPaid=BigDecimal.ZERO, interestPaid=BigDecimal.ZERO, insurancePaid=BigDecimal.ZERO;
  String status="PENDIENTE";
  Installment(){}
- BigDecimal outstanding(){return principalDue.subtract(principalPaid).add(interestDue.subtract(interestPaid)).add(insuranceDue.subtract(insurancePaid));}
+ BigDecimal outstanding(){
+  BigDecimal pDue=principalDue!=null?principalDue:BigDecimal.ZERO;
+  BigDecimal pPaid=principalPaid!=null?principalPaid:BigDecimal.ZERO;
+  BigDecimal iDue=interestDue!=null?interestDue:BigDecimal.ZERO;
+  BigDecimal iPaid=interestPaid!=null?interestPaid:BigDecimal.ZERO;
+  BigDecimal sDue=insuranceDue!=null?insuranceDue:BigDecimal.ZERO;
+  BigDecimal sPaid=insurancePaid!=null?insurancePaid:BigDecimal.ZERO;
+  return pDue.subtract(pPaid).add(iDue.subtract(iPaid)).add(sDue.subtract(sPaid));
+ }
+ public Long getId(){return id;}
+ public Loan getLoan(){return loan;}
+ public Long getLoanId(){return loan!=null?loan.id:null;}
+ public int getNumber(){return number;}
+ public LocalDate getDueDate(){return dueDate;}
+ public BigDecimal getPrincipalDue(){return principalDue!=null?principalDue:BigDecimal.ZERO;}
+ public BigDecimal getInterestDue(){return interestDue!=null?interestDue:BigDecimal.ZERO;}
+ public BigDecimal getInsuranceDue(){return insuranceDue!=null?insuranceDue:BigDecimal.ZERO;}
+ public BigDecimal getPrincipalPaid(){return principalPaid!=null?principalPaid:BigDecimal.ZERO;}
+ public void setPrincipalPaid(BigDecimal v){this.principalPaid=v;}
+ public BigDecimal getInterestPaid(){return interestPaid!=null?interestPaid:BigDecimal.ZERO;}
+ public void setInterestPaid(BigDecimal v){this.interestPaid=v;}
+ public BigDecimal getInsurancePaid(){return insurancePaid!=null?insurancePaid:BigDecimal.ZERO;}
+ public void setInsurancePaid(BigDecimal v){this.insurancePaid=v;}
+ public String getStatus(){return status;}
+ public void setStatus(String status){this.status=status;}
 }
 @Entity @Table(name="payments",uniqueConstraints=@UniqueConstraint(name="uk_payment_method_reference",columnNames={"method","reference"})) class Payment {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
@@ -83,6 +123,26 @@ import java.time.LocalDate;
  LocalDate paidAt; BigDecimal amount; String method; String reference;
  @Column(columnDefinition="text") String receiptImageData;
  Payment(){}
+ public Long getId(){return id;}
+ public Loan getLoan(){return loan;}
+ public void setLoan(Loan loan){this.loan=loan;}
+ public Long getLoanId(){return loan!=null?loan.id:null;}
+ public AppUser getRegisteredBy(){return registeredBy;}
+ public void setRegisteredBy(AppUser registeredBy){this.registeredBy=registeredBy;}
+ public LocalDate getPaidAt(){return paidAt;}
+ public void setPaidAt(LocalDate paidAt){this.paidAt=paidAt;}
+ public BigDecimal getAmount(){return amount;}
+ public void setAmount(BigDecimal amount){this.amount=amount;}
+ public String getMethod(){return method;}
+ public void setMethod(String method){this.method=method;}
+ public String getPaymentMethod(){return method;}
+ public void setPaymentMethod(String method){this.method=method;}
+ public String getReference(){return reference;}
+ public void setReference(String reference){this.reference=reference;}
+ public String getReferenceCode(){return reference;}
+ public void setReferenceCode(String reference){this.reference=reference;}
+ public String getReceiptImageData(){return receiptImageData;}
+ public void setReceiptImageData(String receiptImageData){this.receiptImageData=receiptImageData;}
 }
 @Entity @Table(name="payment_allocations") class PaymentAllocation {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
@@ -90,6 +150,17 @@ import java.time.LocalDate;
  @ManyToOne(optional=false) Installment installment;
  BigDecimal principalAmount, interestAmount, insuranceAmount;
  PaymentAllocation(){}
+ public Long getId(){return id;}
+ public Payment getPayment(){return payment;}
+ public void setPayment(Payment payment){this.payment=payment;}
+ public Installment getInstallment(){return installment;}
+ public void setInstallment(Installment installment){this.installment=installment;}
+ public BigDecimal getPrincipalAmount(){return principalAmount;}
+ public void setPrincipalAmount(BigDecimal v){this.principalAmount=v;}
+ public BigDecimal getInterestAmount(){return interestAmount;}
+ public void setInterestAmount(BigDecimal v){this.interestAmount=v;}
+ public BigDecimal getInsuranceAmount(){return insuranceAmount;}
+ public void setInsuranceAmount(BigDecimal v){this.insuranceAmount=v;}
 }
 
 /** RUC20: persona jurídica prestataria, distinta del DNI usado para medir el riesgo. */

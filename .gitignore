@@ -1,10 +1,13 @@
-# Build outputs and local development data
+# Build outputs and local runtime data
 backend/target/
+backend/build/
 backend/data/
 frontend/node_modules/
-backend/node_modules/
 frontend/dist/
-# Credenciales y configuraciones locales
+frontend/build/
+backend/node_modules/
+
+# Secrets, keys, and local environment files
 .env
 .env.*
 !.env.example
@@ -13,33 +16,36 @@ frontend/dist/
 *.key
 *.p12
 *.pfx
+*.jks
+*.keystore
 
-# Configuraciones locales de Spring Boot
-application-local.properties
-application-local.yml
-application-postgresql.yml
-application-local.yaml
-application-postgresql.yaml
+# Spring Boot local configurations
+**/application-local.*
+**/application-postgresql.*
+**/application-dev.*
 
-# Archivos de IntelliJ y temporales
+# IDEs, logs, and OS files
 .idea/
 *.iml
+.vscode/
+!/.vscode/extensions.json
 *.log
+.DS_Store
+Thumbs.db
+desktop.ini
 
-# Respaldos y archivos locales de base de datos
+# Database dumps, local DBs, and SQL backups
 *.backup
 *.dump
 *.bak
 *.db
 *.sqlite
-
-# Archivos comprimidos
-*.zip
-
-# Respaldos exportados de Supabase: nunca publicarlos
-backup.sql
-backup_datos.sql
-
-# Nunca subir datos de clientes, registros o respaldos SQL
-*backup*.sql
+*.sqlite3
 *.pgdump
+*backup*.sql
+
+# Archives
+*.zip
+*.tar.gz
+*.rar
+*.7z
