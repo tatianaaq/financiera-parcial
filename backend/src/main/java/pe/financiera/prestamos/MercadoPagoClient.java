@@ -58,9 +58,9 @@ class MercadoPagoClient {
     }
 
     boolean isValidWebhookSignature(String xSignature, String xRequestId, String dataId) {
-        // Si no tienes configurado el secret en entorno de pruebas/desarrollo, permite avanzar
+        // Webhooks deben fallar cerrados: una configuración ausente nunca autentica la solicitud.
         if (webhookSecret == null || webhookSecret.isBlank()) {
-            return true;
+            return false;
         }
         if (xSignature == null || xSignature.isBlank()) {
             return false;

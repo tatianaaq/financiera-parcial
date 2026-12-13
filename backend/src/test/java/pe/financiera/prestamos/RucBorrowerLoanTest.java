@@ -1,6 +1,7 @@
 package pe.financiera.prestamos;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -28,6 +29,18 @@ class RucBorrowerLoanTest {
     @Autowired TestRestTemplate rest;
     @LocalServerPort int port;
     private static final AtomicInteger COUNTER=new AtomicInteger(1);
+
+    @BeforeEach void openCashForAgencies() {
+        for(String agency: new String[]{"Trujillo","Piura","Tumbes","Chiclayo","Chimbote"}) {
+            TestRestTemplate advisor=rest.withBasicAuth("asesor."+agency.toLowerCase(),"TestPass123!");
+            String base="http://localhost:"+port+"/api/cash";
+            Map state=advisor.getForObject(base,Map.class);
+            if(!Boolean.TRUE.equals(state.get("open"))) {
+                ResponseEntity<Map> opened=advisor.postForEntity(base+"/open",Map.of(),Map.class);
+                assertTrue(opened.getStatusCode().is2xxSuccessful(),opened.toString());
+            }
+        }
+    }
 
     static String validRuc10(String dni){
         String first="10"+dni;

@@ -206,8 +206,8 @@ class Api {
   void registerLoanDisbursement(Long sessionId, AppUser user, Loan loan){
    String description="Desembolso de préstamo #"+loan.id+" - "+loan.borrowerName;
    jdbc.update("""
-     INSERT INTO cash_movements(session_id,recorded_by_id,movement_type,amount,description,request_key)
-     VALUES (?,?, 'EXPENSE', ?, ?, ?)
+     INSERT INTO cash_movements(session_id,recorded_by_id,created_at,movement_type,amount,description,request_key)
+     VALUES (?,?,now(), 'EXPENSE', ?, ?, ?)
      """,sessionId,user.id,loan.principal,description,"loan-disbursement-"+loan.id);
   }
 

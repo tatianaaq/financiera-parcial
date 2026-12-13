@@ -3,12 +3,30 @@ package pe.financiera.prestamos;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
+
+record PaymentHistoryItem(
+        Long id,
+        LocalDate paidAt,
+        BigDecimal amount,
+        String method,
+        Long installmentId,
+        Integer installmentNumber,
+        String reference,
+        String status,
+        String receipt
+) {}
+
+record PaymentApiError(String error) {}
 
 @RestController
 @RequestMapping("/api")
@@ -31,8 +49,8 @@ public class PaymentController {
     @PostMapping(value = "/payments", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Payment> createCashPayment(
             @RequestBody CashPaymentRequest request,
-            @AuthenticationPrincipal Object principal) {
-        AppUser currentUser = resolveCurrentUser(principal);
+            Authentication authentication) {
+        AppUser currentUser = resolveCurrentUser(authentication);
         Payment saved = paymentService.registerCashPayment(
                 request.installmentId(),
                 request.amount(),
@@ -48,8 +66,8 @@ public class PaymentController {
             @RequestParam("amount") BigDecimal amount,
             @RequestParam("referenceCode") String referenceCode,
             @RequestPart("receipt") MultipartFile receipt,
-            @AuthenticationPrincipal Object principal) {
-        AppUser currentUser = resolveCurrentUser(principal);
+            Authentication authentication) {
+        AppUser currentUser = resolveCurrentUser(authentication);
         Payment saved = paymentService.registerTransferPayment(
                 installmentId,
                 amount,
@@ -61,18 +79,46 @@ public class PaymentController {
     }
 
     @GetMapping("/loans/{id}/payments")
-    public ResponseEntity<List<Payment>> getLoanPayments(@PathVariable("id") Long loanId) {
-        return ResponseEntity.ok(paymentService.getLoanPaymentsHistory(loanId));
+    public ResponseEntity<List<PaymentHistoryItem>> getLoanPayments(@PathVariable("id") Long loanId,
+            Authentication authentication) {
+        AppUser actor = resolveCurrentUser(authentication);
+        return ResponseEntity.ok(paymentService.getLoanPaymentsHistory(loanId, actor));
     }
 
-    private AppUser resolveCurrentUser(Object principal) {
+    @ExceptionHandler(AccessDeniedException.class)
+    ResponseEntity<PaymentApiError> forbidden(AccessDeniedException exception) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new PaymentApiError(exception.getMessage()));
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    ResponseEntity<PaymentApiError> invalidRequest(IllegalArgumentException exception) {
+        return ResponseEntity.badRequest().body(new PaymentApiError(exception.getMessage()));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    ResponseEntity<PaymentApiError> duplicatePayment(DataIntegrityViolationException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new PaymentApiError("El pago ya fue registrado o existe un conflicto de integridad."));
+    }
+
+    @ExceptionHandler(PaymentConflictException.class)
+    ResponseEntity<PaymentApiError> paymentConflict(PaymentConflictException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(new PaymentApiError(exception.getMessage()));
+    }
+
+    private AppUser resolveCurrentUser(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return null;
+        }
+        Object principal = authentication.getPrincipal();
         if (principal instanceof AppUser user) {
             return user;
         }
-        if (principal != null) {
-            String username = principal.toString();
-            return userRepository.findByUsername(username).orElse(null);
-        }
-        return null;
+        String username = principal instanceof UserDetails userDetails
+                ? userDetails.getUsername()
+                : authentication.getName();
+        return userRepository.findByUsername(username).orElse(null);
     }
 }

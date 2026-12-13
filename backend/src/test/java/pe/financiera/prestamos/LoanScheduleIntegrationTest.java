@@ -33,6 +33,12 @@ class LoanScheduleIntegrationTest {
 
     @Test
     void creatingALoanPersistsInclusiveThirtyDaySchedule() {
+        TestRestTemplate advisor=rest.withBasicAuth("asesor.trujillo","TestPass123!");
+        Map state=advisor.getForObject("http://localhost:"+port+"/api/cash",Map.class);
+        if(!Boolean.TRUE.equals(state.get("open"))) {
+            ResponseEntity<Map> cash=advisor.postForEntity("http://localhost:"+port+"/api/cash/open",Map.of(),Map.class);
+            assertTrue(cash.getStatusCode().is2xxSuccessful(),cash.toString());
+        }
         Client client = new Client();
         client.dni = "87990021";
         client.names = "PRUEBA";

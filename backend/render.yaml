@@ -5,7 +5,7 @@ services:
     rootDir: .
     dockerfilePath: backend/Dockerfile
     dockerContext: .
-    healthCheckPath: /
+    healthCheckPath: /health
     envVars:
       - key: SPRING_PROFILES_ACTIVE
         value: prod
@@ -29,3 +29,17 @@ services:
         sync: false
       - key: DNI_API_KEY
         sync: false
+      - key: ELRUC_API_TOKEN
+        sync: false
+      - key: MERCADOPAGO_ACCESS_TOKEN
+        sync: false
+      - key: MERCADOPAGO_WEBHOOK_SECRET
+        sync: false
+      - key: MERCADOPAGO_API_BASE_URL
+        value: https://api.mercadopago.com
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: comprobantes-pagos

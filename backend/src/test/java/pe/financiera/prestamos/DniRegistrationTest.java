@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
         "app.admin.password=TestPass123!",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "spring.flyway.enabled=false",
+        "dni.max-requests-per-minute=100",
         "dni.api.key="
 })
 @Import(JsonPeTestConfiguration.class)
@@ -46,7 +47,7 @@ class DniRegistrationTest {
         Map body = lookup.getBody();
         ResponseEntity<Map> saved = advisor.exchange(url("/api/clients"), HttpMethod.POST,
                 new HttpEntity<>(clientInput(dni, body.get("names"), body.get("surnames"), "912345678", body.get("verificationId"))), Map.class);
-        assertEquals(HttpStatus.OK, saved.getStatusCode());
+        assertEquals(HttpStatus.OK, saved.getStatusCode(), saved.toString());
         assertEquals("ANA MARIA", ((Map<?, ?>) saved.getBody()).get("names"));
         assertEquals(1L, countDniInAgency(advisor, dni), "El DNI de esta prueba debe aparecer una sola vez.");
         assertEquals(0L, countDniInAgency(advisor("chimbote"), dni),
@@ -56,13 +57,15 @@ class DniRegistrationTest {
 
     @Test
     void dniDuplicadoEnOtraAgenciaSeBloqueaAntesDeConsumirProveedor() {
-        String dni = "82100002";
+        String dni = "821" + String.format("%05d", Math.floorMod(System.nanoTime(), 100000));
         provider.respond(dni, identity(dni));
         TestRestTemplate trujillo = advisor("trujillo");
-        Map ticket = lookup(trujillo, dni).getBody();
+        ResponseEntity<Map> lookupResponse = lookup(trujillo, dni);
+        assertEquals(HttpStatus.OK, lookupResponse.getStatusCode(), lookupResponse.toString());
+        Map ticket = lookupResponse.getBody();
         ResponseEntity<Map> saved = trujillo.exchange(url("/api/clients"), HttpMethod.POST,
                 new HttpEntity<>(clientInput(dni, ticket.get("names"), ticket.get("surnames"), "912345678", ticket.get("verificationId"))), Map.class);
-        assertEquals(HttpStatus.OK, saved.getStatusCode());
+        assertEquals(HttpStatus.OK, saved.getStatusCode(), saved.toString());
 
         ResponseEntity<Map> duplicate = lookup(advisor("chimbote"), dni);
         assertEquals(HttpStatus.CONFLICT, duplicate.getStatusCode());
@@ -235,11 +238,13 @@ class DniRegistrationTest {
     }
 
     private Map<String, Object> clientInput(String dni, Object names, Object surnames, String phone, Object verificationId) {
-        return Map.ofEntries(Map.entry("dni", dni), Map.entry("names", names), Map.entry("surnames", surnames),
-                Map.entry("phone", phone), Map.entry("department", "La Libertad"), Map.entry("province", "Trujillo"),
-                Map.entry("district", "Víctor Larco Herrera"), Map.entry("ubigeo", "130111"),
-                Map.entry("address", "Av. Larco 123"), Map.entry("addressReference", ""),
-                Map.entry("verificationId", verificationId));
+        Map<String, Object> input = new java.util.LinkedHashMap<>();
+        input.put("dni", dni); input.put("names", names); input.put("surnames", surnames);
+        input.put("phone", phone); input.put("department", "La Libertad"); input.put("province", "Trujillo");
+        input.put("district", "Víctor Larco Herrera"); input.put("ubigeo", "130111");
+        input.put("address", "Av. Larco 123"); input.put("addressReference", "");
+        input.put("verificationId", verificationId);
+        return input;
     }
 
     private ResponseEntity<Map> lookup(TestRestTemplate advisor, String dni) {

@@ -99,7 +99,7 @@ class JsonPeClient {
 class DniVerificationService {
     private static final Duration TICKET_LIFETIME = Duration.ofMinutes(5);
     private static final Duration RESULT_CACHE_LIFETIME = Duration.ofSeconds(45);
-    private static final int MAX_REQUESTS_PER_MINUTE = 5;
+    private final int maxRequestsPerMinute;
     private final JsonPeClient provider;
     private final ClientRepository clients;
     private final Map<String, DniTicket> tickets = new ConcurrentHashMap<>();
@@ -107,9 +107,11 @@ class DniVerificationService {
     private final Map<String, RequestWindow> windows = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<VerifiedIdentity>> inFlight = new ConcurrentHashMap<>();
 
-    DniVerificationService(JsonPeClient provider, ClientRepository clients) {
+    DniVerificationService(JsonPeClient provider, ClientRepository clients,
+                           @Value("${dni.max-requests-per-minute:5}") int maxRequestsPerMinute) {
         this.provider = provider;
         this.clients = clients;
+        this.maxRequestsPerMinute = Math.max(1, maxRequestsPerMinute);
     }
 
     DniLookupResult lookup(String dni, AppUser user) {
@@ -223,7 +225,7 @@ class DniVerificationService {
                 prior == null || prior.startedAt().plus(Duration.ofMinutes(1)).isBefore(now)
                         ? new RequestWindow(now, 1) : new RequestWindow(prior.startedAt(), prior.count() + 1));
         windows.entrySet().removeIf(entry -> entry.getValue().startedAt().plus(Duration.ofMinutes(2)).isBefore(now));
-        if (window.count() > MAX_REQUESTS_PER_MINUTE) {
+        if (window.count() > maxRequestsPerMinute) {
             throw new DniLookupException(429, "Alcanzaste el límite temporal de consultas de DNI. Espera un minuto.");
         }
     }

@@ -1,0 +1,255 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import { api, money } from '../api/api';
+import type { Installment, Loan, Me } from '../types/models';
+import './Pagos.css';
+
+type PaymentMode = 'CASH' | 'TRANSFER' | 'MERCADO_PAGO';
+type PaymentHistory = {
+  id: number;
+  paidAt: string;
+  amount: number;
+  method: string;
+  installmentId: number;
+  installmentNumber?: number;
+  reference?: string | null;
+  status: string;
+  receipt?: string | null;
+};
+type Checkout = {
+  orderId: number;
+  loanId: number;
+  installmentId: number;
+  amount: number;
+  status: string;
+  checkoutUrl: string;
+};
+
+const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
+const RECEIPT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'No se pudo completar la operación.';
+}
+
+function dateLabel(value?: string | null) {
+  if (!value) return '—';
+  const date = new Date(`${value.slice(0, 10)}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('es-PE', { dateStyle: 'medium' });
+}
+
+function modeLabel(value: string) {
+  if (value === 'CASH' || value === 'EFECTIVO') return 'Efectivo';
+  if (value === 'TRANSFER' || value === 'TRANSFERENCIA') return 'Transferencia';
+  if (value === 'MERCADO_PAGO') return 'Mercado Pago';
+  return value || '—';
+}
+
+export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?: boolean) => void }) {
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [selectedLoanId, setSelectedLoanId] = useState('');
+  const [installments, setInstallments] = useState<Installment[]>([]);
+  const [history, setHistory] = useState<PaymentHistory[]>([]);
+  const [installmentId, setInstallmentId] = useState('');
+  const [mode, setMode] = useState<PaymentMode>('CASH');
+  const [partial, setPartial] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [reference, setReference] = useState('');
+  const [referenceCode, setReferenceCode] = useState('');
+  const [receipt, setReceipt] = useState<File | null>(null);
+  const [checkout, setCheckout] = useState<Checkout | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    let current = true;
+    api<Loan[]>('/loans')
+      .then(data => {
+        if (!current) return;
+        const eligible = data.filter(loan => loan.status === 'ACTIVO');
+        setLoans(eligible);
+        if (!eligible.length) {
+          setInstallments([]);
+          setHistory([]);
+          setInstallmentId('');
+          setDetailLoading(false);
+        } else {
+          setDetailLoading(true);
+        }
+        setSelectedLoanId(previous => eligible.some(loan => String(loan.id) === previous)
+          ? previous : eligible.length ? String(eligible[0].id) : '');
+        setLoadError('');
+      })
+      .catch(error => { if (current) setLoadError(errorMessage(error)); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [refreshKey]);
+
+  useEffect(() => {
+    if (!selectedLoanId) return;
+    let current = true;
+    Promise.all([
+      api<Installment[]>(`/loans/${selectedLoanId}/schedule`),
+      api<PaymentHistory[]>(`/loans/${selectedLoanId}/payments`)
+    ]).then(([schedule, payments]) => {
+      if (!current) return;
+      setInstallments(schedule);
+      setHistory(payments);
+      const nextInstallmentId = String(schedule.find(row => Number(row.outstanding) > 0)?.id ?? '');
+      setInstallmentId(nextInstallmentId);
+      const nextInstallment = schedule.find(row => String(row.id) === nextInstallmentId);
+      setAmount(nextInstallment ? Number(nextInstallment.outstanding).toFixed(2) : '');
+      setLoadError('');
+    }).catch(error => { if (current) setLoadError(errorMessage(error)); })
+      .finally(() => { if (current) setDetailLoading(false); });
+    return () => { current = false; };
+  }, [selectedLoanId, refreshKey]);
+
+  const selectedLoan = loans.find(loan => String(loan.id) === selectedLoanId);
+  const openInstallments = useMemo(() => installments.filter(row => Number(row.outstanding) > 0), [installments]);
+  const selectedInstallment = installments.find(row => String(row.id) === installmentId);
+  const balance = Number(selectedInstallment?.outstanding ?? 0);
+  const parsedAmount = Number(amount);
+  const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && Math.abs(parsedAmount * 100 - Math.round(parsedAmount * 100)) < 0.000001 && parsedAmount <= balance + 0.000001;
+
+  function chooseInstallment(value: string) {
+    setInstallmentId(value);
+    const nextInstallment = installments.find(row => String(row.id) === value);
+    setAmount(nextInstallment ? Number(nextInstallment.outstanding).toFixed(2) : '');
+    setPartial(false);
+    setCheckout(null);
+  }
+
+  function setPaymentMode(value: PaymentMode) {
+    setMode(value);
+    setCheckout(null);
+    setReference('');
+    setReferenceCode('');
+    setReceipt(null);
+  }
+
+  async function refreshData() {
+    setLoading(true);
+    setDetailLoading(true);
+    setRefreshKey(key => key + 1);
+  }
+
+  async function submitPayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedInstallment || !validAmount || busy) return;
+    const value = Number(parsedAmount.toFixed(2));
+    if (mode === 'TRANSFER') {
+      if (!referenceCode.trim()) { notify('Ingresa el código de operación.', true); return; }
+      if (!receipt) { notify('Adjunta el comprobante de transferencia.', true); return; }
+      if (!RECEIPT_TYPES.includes(receipt.type)) { notify('El comprobante debe ser una imagen JPG, PNG, WEBP o un PDF.', true); return; }
+      if (receipt.size > MAX_RECEIPT_SIZE) { notify('El comprobante no puede superar los 5 MB.', true); return; }
+    }
+    setBusy(true);
+    try {
+      if (mode === 'MERCADO_PAGO') {
+        const result = await api<Checkout>('/mercadopago/checkout', {
+          method: 'POST', body: JSON.stringify({ installmentId: selectedInstallment.id, amount: value.toFixed(2) })
+        });
+        const url = new URL(result.checkoutUrl);
+        if (url.protocol !== 'https:') throw new Error('Mercado Pago devolvió una dirección de pago no segura.');
+        setCheckout(result);
+        return;
+      }
+      if (mode === 'CASH') {
+        await api('/payments', { method: 'POST', body: JSON.stringify({
+          installmentId: selectedInstallment.id, amount: value.toFixed(2), reference: reference.trim() || null
+        }) });
+      } else {
+        const form = new FormData();
+        form.append('installmentId', String(selectedInstallment.id));
+        form.append('amount', value.toFixed(2));
+        form.append('referenceCode', referenceCode.trim());
+        form.append('receipt', receipt as File);
+        await api('/payments', { method: 'POST', body: form });
+      }
+      notify(mode === 'CASH' ? 'Pago en efectivo registrado.' : 'Transferencia registrada correctamente.');
+      setReference('');
+      setReferenceCode('');
+      setReceipt(null);
+      setCheckout(null);
+      await refreshData();
+    } catch (error) {
+      notify(errorMessage(error), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (me.role !== 'ADVISOR') return <div className="payments-page"><section className="payments-panel">La gestión de pagos está disponible para asesores.</section></div>;
+
+  return (
+    <main className="payments-page">
+      <section className="payments-heading">
+        <div><span className="payments-eyebrow">COBRANZAS · {me.agency}</span><h3>Pagos de préstamos</h3><p>Registra abonos y consulta los movimientos aplicados a cada cuota.</p></div>
+        <button type="button" className="payments-button secondary" disabled={loading || detailLoading} onClick={() => void refreshData()}>↻ Actualizar</button>
+      </section>
+
+      {loadError && <div className="payments-error" role="alert">{loadError}</div>}
+      {loading ? <section className="payments-panel">Cargando préstamos…</section> : loans.length === 0 ? (
+        <section className="payments-empty"><span>▤</span><h4>No hay préstamos activos</h4><p>Cuando haya préstamos vigentes en tu sede, podrás registrar aquí sus pagos.</p></section>
+      ) : <>
+        <section className="payments-overview">
+          <label className="payments-loan-picker"><span>Préstamo</span><select value={selectedLoanId} onChange={event => { setDetailLoading(true); setInstallments([]); setHistory([]); setInstallmentId(''); setAmount(''); setSelectedLoanId(event.target.value); setCheckout(null); }}>
+            {loans.map(loan => <option key={loan.id} value={loan.id}>N.° {String(loan.id).padStart(6, '0')} · {loan.client}</option>)}
+          </select></label>
+          <article><span>Capital pendiente</span><strong>{money(selectedLoan?.outstandingPrincipal)}</strong><small>Saldo de capital del préstamo</small></article>
+          <article><span>Saldo total del préstamo</span><strong>{money(selectedLoan?.totalOutstanding)}</strong><small>Capital, intereses y cargos pendientes</small></article>
+        </section>
+
+        <div className="payments-layout">
+          <section className="payments-panel payments-form-panel">
+            <div className="payments-section-title"><div><span className="payments-step">01</span><h4>Registrar un pago</h4></div><small>{detailLoading ? 'Actualizando cuotas…' : `${openInstallments.length} cuotas pendientes`}</small></div>
+            <form onSubmit={event => void submitPayment(event)}>
+              <label className="payments-field"><span>Cuota</span><select value={installmentId} onChange={event => chooseInstallment(event.target.value)} required disabled={detailLoading || !openInstallments.length}>
+                {openInstallments.length ? openInstallments.map(row => <option key={row.id} value={row.id}>Cuota {row.number} · vence {dateLabel(row.dueDate)} · saldo {money(row.outstanding)}</option>) : <option value="">No hay cuotas pendientes</option>}
+              </select></label>
+              <div className="payments-mode-grid" role="group" aria-label="Método de pago">
+                {([{ id: 'CASH', title: 'Efectivo', icon: '▣' }, { id: 'TRANSFER', title: 'Transferencia', icon: '⇄' }, { id: 'MERCADO_PAGO', title: 'Mercado Pago', icon: '◈' }] as const).map(item => <button type="button" key={item.id} className={`payments-mode ${mode === item.id ? 'selected' : ''}`} onClick={() => setPaymentMode(item.id)}><span>{item.icon}</span>{item.title}</button>)}
+              </div>
+              <fieldset className="payments-amount-options"><legend>Importe del pago</legend>
+                <label><input type="radio" name="payment-size" checked={!partial} onChange={() => { setPartial(false); if (selectedInstallment) setAmount(Number(selectedInstallment.outstanding).toFixed(2)); }} /> Pago completo <small>{money(balance)}</small></label>
+                <label><input type="radio" name="payment-size" checked={partial} onChange={() => setPartial(true)} /> Abono parcial</label>
+              </fieldset>
+              <label className="payments-field"><span>Importe (S/)</span><input type="number" inputMode="decimal" min="0.01" max={balance} step="0.01" value={amount} onChange={event => setAmount(event.target.value)} readOnly={!partial} required /><small>Máximo para esta cuota: {money(balance)}</small></label>
+
+              {mode === 'CASH' && <label className="payments-field"><span>Referencia / nota <small>Opcional</small></span><input value={reference} onChange={event => setReference(event.target.value)} maxLength={180} placeholder="Ej. recibo o detalle de caja" /></label>}
+              {mode === 'TRANSFER' && <>
+                <label className="payments-field"><span>Código de operación</span><input value={referenceCode} onChange={event => setReferenceCode(event.target.value)} maxLength={100} autoComplete="off" required placeholder="Código indicado por el banco" /></label>
+                <label className="payments-upload"><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={event => setReceipt(event.target.files?.[0] ?? null)} required /><span className="payments-upload-icon">↑</span><strong>{receipt ? receipt.name : 'Adjuntar comprobante'}</strong><small>{receipt ? `${(receipt.size / 1024 / 1024).toFixed(2)} MB · ${receipt.type}` : 'JPG, PNG, WEBP o PDF · máximo 5 MB'}</small></label>
+              </>}
+              {mode === 'MERCADO_PAGO' && <div className="payments-hint">Se generará un enlace seguro de Mercado Pago. El pago se reflejará en el historial cuando el proveedor confirme la operación.</div>}
+              <button className="payments-button primary" type="submit" disabled={busy || detailLoading || !selectedInstallment || !validAmount || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
+                {busy ? 'Procesando…' : mode === 'CASH' ? 'Registrar pago en efectivo' : mode === 'TRANSFER' ? 'Registrar transferencia' : 'Generar QR de pago'}
+              </button>
+            </form>
+            {checkout && <div className="payments-checkout"><div><strong>Escanea para pagar</strong><p>Cuota {selectedInstallment?.number} · {money(checkout.amount)}</p></div><QRCodeSVG value={checkout.checkoutUrl} size={176} level="M" includeMargin /><a href={checkout.checkoutUrl} target="_blank" rel="noreferrer">Abrir Mercado Pago en otra pestaña ↗</a><small>La cuota se actualizará al confirmarse el pago. Usa “Actualizar” para consultar el estado.</small></div>}
+          </section>
+
+          <section className="payments-panel payments-installments-panel">
+            <div className="payments-section-title"><div><span className="payments-step">02</span><h4>Estado de cuotas</h4></div></div>
+            {detailLoading ? <p className="payments-muted">Cargando cronograma…</p> : <div className="payments-installments">
+              {installments.map(row => <button type="button" key={row.id} className={`payments-installment ${String(row.id) === installmentId ? 'active' : ''} ${Number(row.outstanding) <= 0 ? 'paid' : ''}`} disabled={Number(row.outstanding) <= 0} onClick={() => chooseInstallment(String(row.id))}>
+                <span className="payments-installment-number">{Number(row.outstanding) <= 0 ? '✓' : String(row.number).padStart(2, '0')}</span><span className="payments-installment-info"><strong>Cuota {row.number}</strong><small>Vence {dateLabel(row.dueDate)}</small></span><span className="payments-installment-balance"><strong>{money(row.outstanding)}</strong><small>{Number(row.outstanding) <= 0 ? 'Pagada' : row.status}</small></span>
+              </button>)}
+            </div>}
+          </section>
+        </div>
+
+        <section className="payments-panel payments-history-panel">
+          <div className="payments-section-title"><div><span className="payments-step">03</span><h4>Historial de pagos</h4></div><span className="payments-history-count">{history.length} registros</span></div>
+          <div className="payments-table-wrap"><table className="payments-table"><thead><tr><th>Fecha</th><th>Cuota</th><th>Método</th><th>Importe</th><th>Referencia</th><th>Estado</th><th>Comprobante</th></tr></thead>
+            <tbody>{history.length ? history.map(payment => <tr key={payment.id}><td>{dateLabel(payment.paidAt)}</td><td>{payment.installmentNumber ? `Cuota ${payment.installmentNumber}` : `#${payment.installmentId}`}</td><td>{modeLabel(payment.method)}</td><td><strong>{money(payment.amount)}</strong></td><td>{payment.reference || '—'}</td><td><span className="payments-status">{payment.status}</span></td><td>{payment.receipt?.startsWith('http') ? <a href={payment.receipt} target="_blank" rel="noreferrer">Ver comprobante ↗</a> : payment.receipt ? <span title={payment.receipt}>Guardado en Storage</span> : '—'}</td></tr>) : <tr><td colSpan={7} className="payments-table-empty">Aún no hay pagos registrados para este préstamo.</td></tr>}</tbody>
+          </table></div>
+        </section>
+      </>}
+    </main>
+  );
+}
