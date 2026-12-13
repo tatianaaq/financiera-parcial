@@ -43,9 +43,64 @@ interface LoanRepository extends JpaRepository<Loan,Long>{
  @Query("select l from Loan l where l.client.dni=:dni and l.status=:status") List<Loan> findByClientDniAndStatus(@Param("dni") String dni,@Param("status") String status);
  @Query("select l from Loan l where l.client.id=:clientId and l.agency.id=:agencyId order by l.id desc") List<Loan> findByClientAndAgency(@Param("clientId") Long clientId,@Param("agencyId") Long agencyId);
 }
-interface InstallmentRepository extends JpaRepository<Installment,Long>{ List<Installment> findByLoanIdOrderByNumber(Long loanId); List<Installment> findByLoanIdInOrderByDueDate(Collection<Long> ids); }
+interface InstallmentRepository extends JpaRepository<Installment,Long>{
+
+ List<Installment> findByLoanIdOrderByNumber(Long loanId);
+
+ List<Installment> findByLoanIdInOrderByDueDate(Collection<Long> ids);
+
+ @Lock(LockModeType.PESSIMISTIC_WRITE)
+ @Query("select i from Installment i join fetch i.loan where i.id=:id")
+ Optional<Installment> findByIdForUpdate(@Param("id") Long id);
+}
 interface PaymentRepository extends JpaRepository<Payment,Long>{ List<Payment> findAllByOrderByIdDesc(); List<Payment> findByLoanIdOrderByPaidAtDesc(Long id); boolean existsByMethodAndReference(String method,String reference); }
 interface AllocationRepository extends JpaRepository<PaymentAllocation,Long>{}
 
 interface CompanyRepository extends JpaRepository<Company,Long>{ Optional<Company> findByRuc(String ruc); }
 interface DocumentLinkRepository extends JpaRepository<DocumentLink,Long>{ Optional<DocumentLink> findByDocumentNumber(String documentNumber); }
+
+
+
+interface MercadoPagoOrderRepository
+        extends JpaRepository<MercadoPagoOrder, Long> {
+
+ Optional<MercadoPagoOrder> findByExternalReference(
+         String externalReference
+ );
+
+ Optional<MercadoPagoOrder> findByMercadoPagoOrderId(
+         String mercadoPagoOrderId
+ );
+
+ boolean existsByInstallment_IdAndStatusAndPaymentIsNull(
+         Long installmentId, String status
+ );
+
+ Optional<MercadoPagoOrder>
+ findFirstByInstallment_IdAndStatusInOrderByCreatedAtDesc(
+         Long installmentId,
+         Collection<String> statuses
+ );
+
+ // Bloquear por ID de Mercado Pago
+ @Lock(LockModeType.PESSIMISTIC_WRITE)
+ @Query("""
+           select o from MercadoPagoOrder o
+           where o.mercadoPagoOrderId = :orderId
+           """)
+ Optional<MercadoPagoOrder> findByOrderIdForUpdate(
+         @Param("orderId") String orderId
+ );
+
+ // Bloquear por ID interno de la base de datos
+ @Lock(LockModeType.PESSIMISTIC_WRITE)
+ @Query("""
+           select o from MercadoPagoOrder o
+           where o.id = :id
+           """)
+ Optional<MercadoPagoOrder> findByIdForUpdate(
+         @Param("id") Long id
+ );
+}
+
+

@@ -605,8 +605,8 @@
 }
 
 .prestamos-cuota-estado.pagada {
-  background: #e5f6ec;
-  color: #168753;
+  background: #202124;
+  color: #ffffff;
 }
 
 .prestamos-cuota-estado.vencida {
@@ -614,10 +614,16 @@
   color: #b54141;
 }
 
-.prestamos-cuota-estado.pendiente {
-  background: #fff2da;
-  color: #a36b15;
+.prestamos-cuota-estado.vence-hoy {
+  background: #fff2b3;
+  color: #805b00;
 }
+
+.prestamos-cuota-estado.vence-semana {
+  background: #e3f7e9;
+  color: #187443;
+}
+
 
 .prestamos-crono-pie {
   display: flex;
@@ -1154,3 +1160,507 @@
 /* Los documentos imprimibles mantienen sus
    estilos originales en los componentes
    CronogramaImprimible y ContratoPrestamo. */
+
+
+/* REQUISITO 2 · Semáforo de vencimientos */
+.prestamos-leyenda-colores {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px 16px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #e5ebf2;
+  border-radius: 10px;
+  background: #fbfcfe;
+  color: #52647a;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.prestamos-leyenda-colores span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prestamos-leyenda-colores i {
+  width: 10px;
+  height: 10px;
+  display: inline-block;
+  border-radius: 3px;
+}
+
+.prestamos-leyenda-colores .color-moroso { background: #dc2626; }
+.prestamos-leyenda-colores .color-hoy { background: #facc15; }
+.prestamos-leyenda-colores .color-semana { background: #16a34a; }
+.prestamos-leyenda-colores .color-pagada { background: #171717; }
+
+.prestamos-alerta-cuotas {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 190px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 10px;
+  line-height: 1.35;
+  font-weight: 800;
+  white-space: normal;
+  text-align: center;
+}
+
+.prestamos-alerta-cuotas.moroso {
+  color: #991b1b;
+  background: #fee2e2;
+  border: 1px solid #fecaca;
+}
+
+.prestamos-alerta-cuotas.vence-hoy {
+  color: #854d0e;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+}
+
+.prestamos-alerta-cuotas.vence-semana {
+  color: #166534;
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+}
+
+.prestamos-alerta-cuotas.pagada {
+  color: #ffffff;
+  background: #171717;
+  border: 1px solid #171717;
+}
+
+.prestamos-alerta-cuotas.sin-alerta {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+}
+
+/* La fila acompaña el color de su cuota sin dificultar la lectura. */
+.prestamos-cuota-fila.vencida td {
+  background: #fff7f7;
+}
+
+.prestamos-cuota-fila.vence-hoy td {
+  background: #fffbeb;
+}
+
+.prestamos-cuota-fila.vence-semana td {
+  background: #f5fff7;
+}
+
+.prestamos-cuota-fila.pagada td {
+  background: #171717;
+  color: #ffffff;
+}
+
+.prestamos-cuota-fila.pagada td .prestamos-cuota-estado {
+  background: #171717;
+  color: #ffffff;
+}
+
+@media (max-width: 700px) {
+  .prestamos-leyenda-colores {
+    gap: 8px 11px;
+    font-size: 10px;
+  }
+
+  .prestamos-alerta-cuotas {
+    min-width: 105px;
+  }
+}
+
+
+/* REFINAMIENTO VISUAL · LEYENDA Y ALERTA DE CUOTAS
+   Se colorea la insignia de alerta, no toda la fila del préstamo.
+   Se conservan exclusivamente los cuatro colores del requisito. */
+
+.prestamos-leyenda-colores {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin: 0 0 14px;
+  padding: 11px 15px;
+  border: 1px solid #e3eaf2;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #40536b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.prestamos-leyenda-colores span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.prestamos-leyenda-colores i {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  display: inline-block;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgb(15 23 42 / 8%);
+}
+
+.prestamos-leyenda-colores .color-moroso { background: #dc2626; }
+.prestamos-leyenda-colores .color-hoy { background: #facc15; }
+.prestamos-leyenda-colores .color-semana { background: #16a34a; }
+.prestamos-leyenda-colores .color-pagada { background: #171717; }
+
+/* Insignia visible en la columna "Alerta de cuotas". */
+.prestamos-alerta-cuotas {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 190px;
+  min-height: 28px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.25;
+  font-weight: 800;
+  white-space: normal;
+  text-align: center;
+}
+
+.prestamos-alerta-cuotas.moroso {
+  color: #ffffff;
+  background: #dc2626;
+  border-color: #b91c1c;
+}
+
+.prestamos-alerta-cuotas.vence-hoy {
+  color: #29200a;
+  background: #facc15;
+  border-color: #eab308;
+}
+
+.prestamos-alerta-cuotas.vence-semana {
+  color: #ffffff;
+  background: #16a34a;
+  border-color: #15803d;
+}
+
+.prestamos-alerta-cuotas.pagada {
+  color: #ffffff;
+  background: #171717;
+  border-color: #171717;
+}
+
+.prestamos-alerta-cuotas.sin-alerta {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+@media (max-width: 700px) {
+  .prestamos-leyenda-colores {
+    gap: 9px 13px;
+    padding: 10px 12px;
+    font-size: 11px;
+  }
+
+  .prestamos-alerta-cuotas {
+    min-width: 105px;
+  }
+}
+
+
+/* SOLO TIPOGRAFÍA DE LOS DOS TÍTULOS SOLICITADOS.
+   Se iguala a la familia tipográfica del módulo Clientes.
+   No se alteran tamaño, peso, color, espaciado ni otros elementos. */
+.prestamos-nuevo .prestamos-main-title h3,
+.prestamos-nuevo .prestamos-crono-persona h3 {
+  font-family: inherit !important;
+}
+
+
+/* MERCADO PAGO - GENERACIÓN Y VISUALIZACIÓN DEL QR */
+.prestamos-qr-generar-btn {
+  min-width: 94px;
+  padding: 8px 11px;
+  border: 1px solid #c8dcf4;
+  border-radius: 8px;
+  background: #edf5ff;
+  color: #155da8;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease;
+}
+
+.prestamos-qr-generar-btn:hover:not(:disabled) {
+  border-color: #8eb8e8;
+  background: #e1efff;
+}
+
+.prestamos-qr-generar-btn:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.prestamos-qr-sin-accion {
+  color: #9aa9bb;
+}
+
+.mercadopago-qr-modal {
+  width: min(520px, calc(100vw - 24px));
+}
+
+.mercadopago-qr-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  color: #29476b;
+}
+
+.mercadopago-qr-resumen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 15px;
+  border: 1px solid #e1eaf5;
+  border-radius: 12px;
+  background: #f7faff;
+  text-align: center;
+}
+
+.mercadopago-qr-resumen span {
+  color: #7488a1;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .65px;
+}
+
+.mercadopago-qr-resumen strong {
+  color: #17385f;
+  font-size: 29px;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
+
+.mercadopago-qr-resumen small {
+  color: #71859f;
+  font-size: 11px;
+}
+
+.mercadopago-qr-marco {
+  display: grid;
+  place-items: center;
+  padding: 13px;
+  border: 1px solid #e2eaf3;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px #16365b0d;
+}
+
+.mercadopago-qr-marco svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.mercadopago-qr-instrucciones {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #f5f8fc;
+}
+
+.mercadopago-qr-instrucciones strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #1d3c61;
+  font-size: 12px;
+}
+
+.mercadopago-qr-instrucciones ol {
+  margin: 0;
+  padding-left: 19px;
+  color: #627994;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.mercadopago-qr-instrucciones li + li {
+  margin-top: 4px;
+}
+
+.mercadopago-qr-aviso {
+  width: 100%;
+  margin: 0;
+  color: #74869c;
+  font-size: 10px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.mercadopago-qr-acciones {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+  padding-top: 4px;
+}
+
+@media (max-width: 580px) {
+  .mercadopago-qr-resumen strong {
+    font-size: 25px;
+  }
+
+  .mercadopago-qr-marco svg {
+    width: 220px;
+    height: 220px;
+  }
+
+  .mercadopago-qr-acciones,
+  .mercadopago-qr-acciones button {
+    width: 100%;
+  }
+}
+
+
+/* MERCADO PAGO - SELECCIÓN DE IMPORTE */
+.mercadopago-payment-modal {
+  width: min(440px, calc(100vw - 24px));
+}
+
+.mercadopago-payment-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: #29476b;
+}
+
+.mercadopago-payment-balance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid #e1eaf5;
+  border-radius: 11px;
+  background: #f7faff;
+}
+
+.mercadopago-payment-balance span {
+  color: #71859f;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.mercadopago-payment-balance strong {
+  color: #17385f;
+  font-size: 21px;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
+
+.mercadopago-payment-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mercadopago-payment-option {
+  display: flex;
+  min-height: 76px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid #dce6f1;
+  border-radius: 10px;
+  background: #fff;
+  color: #29476b;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.mercadopago-payment-option.active {
+  border-color: #3478c9;
+  background: #f0f6ff;
+  box-shadow: inset 0 0 0 1px #3478c9;
+}
+
+.mercadopago-payment-option span {
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.mercadopago-payment-option strong {
+  color: #17385f;
+  font-size: 15px;
+}
+
+.mercadopago-payment-option small {
+  color: #71859f;
+  font-size: 11px;
+}
+
+.mercadopago-payment-amount {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #536b86;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.mercadopago-payment-amount input {
+  width: 100%;
+  min-height: 43px;
+  padding: 9px 12px;
+  border: 1px solid #cbd8e7;
+  border-radius: 9px;
+  background: #fff;
+  color: #17385f;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.mercadopago-payment-amount input:focus {
+  outline: 2px solid #a9c9ed;
+  border-color: #3478c9;
+}
+
+.mercadopago-payment-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.mercadopago-payment-footer button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 480px) {
+  .mercadopago-payment-options {
+    grid-template-columns: 1fr;
+  }
+
+  .mercadopago-payment-footer,
+  .mercadopago-payment-footer button {
+    width: 100%;
+  }
+}

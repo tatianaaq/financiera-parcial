@@ -3,6 +3,7 @@ package pe.financiera.prestamos;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.http.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -47,8 +48,8 @@ record AgencyView(Long id,String name,boolean enabled){}
 @RestController @RequestMapping("/api")
 class Api {
  private static final BigDecimal ZERO=BigDecimal.ZERO, LIMIT=new BigDecimal("10000.00"), AGENCY_LIMIT=new BigDecimal("50000.00"), TEA=new BigDecimal("0.30");
- private final DocumentLinkRepository documentLinks;private final ClientRepository clients;private final LoanRepository loans;private final InstallmentRepository installments;private final UserRepository users;private final AgencyRepository agencies;private final DniVerificationService dniVerification;private final UbigeoCatalog ubigeos;
- Api(ClientRepository c,LoanRepository l,InstallmentRepository i,UserRepository u,AgencyRepository a,DniVerificationService dniVerification,UbigeoCatalog ubigeos,DocumentLinkRepository documentLinks){this.documentLinks=documentLinks;clients=c;loans=l;installments=i;users=u;agencies=a;this.dniVerification=dniVerification;this.ubigeos=ubigeos;}
+ private final JdbcTemplate jdbc;private final DocumentLinkRepository documentLinks;private final ClientRepository clients;private final LoanRepository loans;private final InstallmentRepository installments;private final UserRepository users;private final AgencyRepository agencies;private final DniVerificationService dniVerification;private final UbigeoCatalog ubigeos;
+ Api(JdbcTemplate jdbc,ClientRepository c,LoanRepository l,InstallmentRepository i,UserRepository u,AgencyRepository a,DniVerificationService dniVerification,UbigeoCatalog ubigeos,DocumentLinkRepository documentLinks){this.jdbc=jdbc;this.documentLinks=documentLinks;clients=c;loans=l;installments=i;users=u;agencies=a;this.dniVerification=dniVerification;this.ubigeos=ubigeos;}
  AppUser actor(Authentication auth){return users.findByUsername(auth.getName()).orElseThrow();}
  boolean admin(AppUser u){return "ADMIN".equals(u.role);}
  List<Loan> scopedLoans(AppUser u){return admin(u)?loans.findAllByOrderByIdDesc():loans.findByAgencyIdOrderByIdDesc(u.agency.id);}
@@ -69,9 +70,18 @@ class Api {
  Map<String,Object> registrationStatus(@RequestParam String dni,Authentication auth){
   actor(auth);
   if(dni==null||!dni.matches("\\d{8}"))throw new IllegalArgumentException("Ingresa un DNI de exactamente ocho dígitos.");
-  return clients.findByDni(dni).<Map<String,Object>>map(c->Map.of(
-   "exists",true,"id",c.id,"dni",c.dni,"names",c.names,"surnames",c.surnames,
-   "agency",c.agency==null?"Sin agencia":c.agency.name)).orElseGet(()->Map.of("exists",false));
+  return clients.findByDni(dni).<Map<String,Object>>map(c->{
+   // Map.of() no admite valores null. Algunos registros antiguos pueden tener
+   // nombres o apellidos incompletos; LinkedHashMap permite devolver esos campos.
+   Map<String,Object> response=new LinkedHashMap<>();
+   response.put("exists",true);
+   response.put("id",c.id);
+   response.put("dni",c.dni);
+   response.put("names",c.names);
+   response.put("surnames",c.surnames);
+   response.put("agency",c.agency==null?"Sin agencia":c.agency.name);
+   return response;
+  }).orElseGet(()->Map.of("exists",false));
  }
  @GetMapping("/clients/without-active-loans") @Transactional(readOnly=true) List<ClientView> clientsWithoutActiveLoans(@RequestParam(required=false) Long agencyId,Authentication auth){AppUser user=actor(auth);List<Client> result;if(admin(user)){result=agencyId==null?clients.findClientsWithoutActiveLoans():clients.findClientsWithoutActiveLoansByAgency(agencyId);}else{if(user.agency==null)throw new org.springframework.security.access.AccessDeniedException("La cuenta no tiene una sede asignada.");if(agencyId!=null&&!agencyId.equals(user.agency.id))throw new org.springframework.security.access.AccessDeniedException("No puedes consultar otra sede");result=clients.findClientsWithoutActiveLoansByAgency(user.agency.id);}return result.stream().map(this::clientView).toList();}
  @GetMapping("/clients/credit-summary") @Transactional(readOnly=true) List<Map<String,Object>> clientCreditSummary(Authentication auth){AppUser user=actor(auth);List<Client> visible=admin(user)?clients.findAll():clients.findAllByAgency_IdOrderByIdDesc(user.agency.id);LocalDate today=LoanCalendar.todayInLima();return visible.stream().map(c->{List<Loan> records=admin(user)?loans.findByClientIdOrderByIdDesc(c.id):loans.findByClientAndAgency(c.id,user.agency.id);List<Loan> active=records.stream().filter(l->"ACTIVO".equals(l.status)).toList();Set<Long> ids=active.stream().map(l->l.id).collect(Collectors.toSet());List<Installment> due=ids.isEmpty()?List.of():installments.findByLoanIdInOrderByDueDate(ids);long overdue=due.stream().filter(i->i.dueDate.isBefore(today)&&i.outstanding().signum()>0).count();BigDecimal balance=active.stream().map(l->l.outstandingPrincipal).reduce(ZERO,BigDecimal::add);String status=overdue>0?"MOROSO":active.isEmpty()?"SIN_CREDITOS":"AL_DIA";return Map.<String,Object>of("clientId",c.id,"dni",c.dni,"loans",records.size(),"activeLoans",active.size(),"outstandingPrincipal",balance,"overdueInstallments",overdue,"creditStatus",status);}).toList();}
@@ -103,8 +113,35 @@ class Api {
  String normalizePhone(String value){if(value==null||value.isBlank())return null;String digits=value.replaceAll("\\D","");return digits.length()==11&&digits.startsWith("51")?digits.substring(2):digits;}
   @GetMapping("/clients/{id}") @Transactional(readOnly=true) ClientView clientDetail(@PathVariable Long id,Authentication auth){return clientView(visibleClient(id,actor(auth)));}
   @GetMapping("/clients/{id}/loans") @Transactional(readOnly=true) List<Map<String,Object>> clientLoans(@PathVariable Long id,Authentication auth){AppUser user=actor(auth);Client c=visibleClient(id,user);List<Loan> result=admin(user)?loans.findByClientIdOrderByIdDesc(id):loans.findByClientAndAgency(id,user.agency.id);return result.stream().map(this::loanView).toList();}
- @GetMapping("/loans") List<Map<String,Object>> listLoans(@RequestParam(required=false) Long agencyId,Authentication a){AppUser user=actor(a);if(!admin(user)&&agencyId!=null&&(user.agency==null||!agencyId.equals(user.agency.id)))throw new org.springframework.security.access.AccessDeniedException("No puedes consultar otra agencia");List<Loan> result=admin(user)?(agencyId==null?loans.findAllByOrderByIdDesc():loans.findByAgencyIdOrderByIdDesc(agencyId)):scopedLoans(user);return result.stream().map(this::loanView).toList();}
- Map<String,Object> loanView(Loan l){BigDecimal totalOutstanding=installments.findByLoanIdOrderByNumber(l.id).stream().map(Installment::outstanding).reduce(ZERO,BigDecimal::add);Map<String,Object> view=new LinkedHashMap<>();view.put("id",l.id);view.put("clientId",l.client.id);view.put("client",l.borrowerName!=null?l.borrowerName:l.company==null?l.client.names+" "+l.client.surnames:l.company.legalName);
+ @GetMapping("/loans") @Transactional(readOnly=true)
+ List<Map<String,Object>> listLoans(@RequestParam(required=false) Long agencyId,Authentication a){
+  AppUser user=actor(a);
+  if(!admin(user)&&agencyId!=null&&(user.agency==null||!agencyId.equals(user.agency.id)))throw new org.springframework.security.access.AccessDeniedException("No puedes consultar otra agencia");
+  List<Loan> result=admin(user)?(agencyId==null?loans.findAllByOrderByIdDesc():loans.findByAgencyIdOrderByIdDesc(agencyId)):scopedLoans(user);
+  return result.stream().map(this::loanView).toList();
+ }
+ Map<String,Object> loanView(Loan l){
+  List<Installment> loanInstallments=installments.findByLoanIdOrderByNumber(l.id);
+  BigDecimal totalOutstanding=loanInstallments.stream().map(Installment::outstanding).reduce(ZERO,BigDecimal::add);
+  LocalDate today=LoanCalendar.todayInLima();
+  LocalDate weekEnd=today.plusDays(7L-today.getDayOfWeek().getValue());
+  List<Installment> pendingInstallments=loanInstallments.stream().filter(i->i.outstanding().signum()>0).toList();
+  long overdueInstallmentCount=pendingInstallments.stream().filter(i->i.dueDate.isBefore(today)).count();
+  boolean hasOverdueInstallments=overdueInstallmentCount>0;
+  boolean hasDueToday=pendingInstallments.stream().anyMatch(i->i.dueDate.equals(today));
+  boolean hasDueThisWeek=pendingInstallments.stream().anyMatch(i->i.dueDate.isAfter(today)&&!i.dueDate.isAfter(weekEnd));
+  boolean hasCurrentMonthInstallments=pendingInstallments.stream().anyMatch(i->i.dueDate.getYear()==today.getYear()&&i.dueDate.getMonthValue()==today.getMonthValue());
+  LocalDate nextPendingDueDate=pendingInstallments.stream().map(i->i.dueDate).min(LocalDate::compareTo).orElse(null);
+  String installmentAlert=pendingInstallments.isEmpty()?"PAGADA":hasOverdueInstallments?"MOROSO":hasDueToday?"VENCE_HOY":hasDueThisWeek?"VENCE_SEMANA":"AL_DIA";
+  Map<String,Object> view=new LinkedHashMap<>();
+  view.put("hasOverdueInstallments",hasOverdueInstallments);
+  view.put("hasDueToday",hasDueToday);
+  view.put("hasDueThisWeek",hasDueThisWeek);
+  view.put("overdueInstallmentCount",overdueInstallmentCount);
+  view.put("pendingInstallmentCount",pendingInstallments.size());
+  view.put("nextPendingDueDate",nextPendingDueDate);
+  view.put("installmentAlert",installmentAlert);
+  view.put("hasCurrentMonthInstallments",hasCurrentMonthInstallments);view.put("id",l.id);view.put("clientId",l.client.id);view.put("client",l.borrowerName!=null?l.borrowerName:l.company==null?l.client.names+" "+l.client.surnames:l.company.legalName);
  view.put("dni",l.client.dni);
  view.put("documentType",l.documentType);
  view.put("borrowerDocument",l.borrowerDocument==null?l.client.dni:l.borrowerDocument);
@@ -144,14 +181,45 @@ class Api {
   BigDecimal agencyAvailable=AGENCY_LIMIT.subtract(agencyUsed).max(ZERO);
   if(agencyUsed.add(amount).compareTo(AGENCY_LIMIT)>0)throw new IllegalArgumentException("La sucursal excedería su cupo de S/ 50,000. Disponible: S/ "+agencyAvailable);
   Loan proposal=new Loan();proposal.principal=amount.setScale(2,RoundingMode.HALF_UP);proposal.installments=count;proposal.insurance=false;proposal.disbursedAt=LoanCalendar.todayInLima();List<Installment> planned=calculateSchedule(proposal);BigDecimal total=planned.stream().map(Installment::outstanding).reduce(ZERO,BigDecimal::add).setScale(2,RoundingMode.HALF_UP);Map<String,Object> result=new LinkedHashMap<>();result.put("client",c.names+" "+c.surnames);result.put("dni",c.dni);result.put("agency",user.agency.name);result.put("principal",amount.setScale(2,RoundingMode.HALF_UP));result.put("installments",count);result.put("monthlyPaymentEstimate",planned.get(0).outstanding());result.put("totalPaymentEstimate",total);result.put("quoteDate",proposal.disbursedAt);result.put("schedulePreview",planned.stream().map(i->Map.<String,Object>of("number",i.number,"dueDate",i.dueDate,"principal",i.principalDue,"interest",i.interestDue,"total",i.outstanding())).toList());result.put("availableOriginalCapital",available);result.put("agencyLimit",AGENCY_LIMIT);result.put("agencyUsed",agencyUsed);result.put("agencyAvailable",agencyAvailable);result.put("annualRate",TEA);result.put("documentType",borrower.type());result.put("borrowerDocument",borrower.document());result.put("responsibleDni",c.dni);result.put("borrowerName",borrower.link()!=null&&borrower.link().company!=null?borrower.link().company.legalName:c.names+" "+c.surnames);return result;}
+  /** Bloquea la sesión activa y verifica el efectivo antes de crear el préstamo. */
+  Long lockCashSessionForDisbursement(Long agencyId, BigDecimal amount){
+   List<Long> sessions=jdbc.queryForList(
+     "SELECT id FROM cash_sessions WHERE agency_id=? AND status='OPEN' FOR UPDATE",
+     Long.class,agencyId);
+   if(sessions.isEmpty())throw new IllegalArgumentException("No puedes desembolsar el préstamo: primero debes abrir la caja de la sucursal.");
+   Long sessionId=sessions.get(0);
+   BigDecimal balance=jdbc.queryForObject("""
+     SELECT opening_amount + coalesce((
+       SELECT sum(CASE
+         WHEN movement_type IN ('INCOME','REPLENISHMENT') THEN amount
+         WHEN movement_type='EXPENSE' THEN -amount
+         ELSE 0 END)
+       FROM cash_movements WHERE session_id=s.id
+     ),0)
+     FROM cash_sessions s WHERE s.id=?
+     """,BigDecimal.class,sessionId);
+   if(balance==null||balance.compareTo(amount)<0)
+    throw new IllegalArgumentException("No hay efectivo suficiente en caja para desembolsar este préstamo. Saldo disponible: S/ "+(balance==null?BigDecimal.ZERO:balance));
+   return sessionId;
+  }
+
+  void registerLoanDisbursement(Long sessionId, AppUser user, Loan loan){
+   String description="Desembolso de préstamo #"+loan.id+" - "+loan.borrowerName;
+   jdbc.update("""
+     INSERT INTO cash_movements(session_id,recorded_by_id,movement_type,amount,description,request_key)
+     VALUES (?,?, 'EXPENSE', ?, ?, ?)
+     """,sessionId,user.id,loan.principal,description,"loan-disbursement-"+loan.id);
+  }
+
   @PostMapping("/loans") @Transactional Map<String,Object> createLoan(@Valid @RequestBody LoanInput x,Authentication auth){validateLoanInput(x);if(!Boolean.TRUE.equals(x.customerAccepted()))throw new IllegalArgumentException("No se registró el préstamo: se requiere la aceptación expresa del cliente informada por el asesor.");if(!LoanCalendar.todayInLima().equals(x.quoteDate()))throw new IllegalArgumentException("La fecha de la propuesta cambió. Vuelve a evaluar y muestra el cronograma actualizado al cliente.");BigDecimal amount=x.amountValue();int count=x.installmentsValue();AppUser user=actor(auth);if(user.agency==null||!user.agency.enabled)throw new IllegalArgumentException("La cuenta no tiene una sede habilitada");Client c=clients.findByIdForUpdate(x.clientId()).orElseThrow(()->new IllegalArgumentException("Cliente no encontrado"));BorrowerSelection borrower=borrower(x,c);
   // Se reutiliza el cliente nacional y la sede del asesor autenticado.
   if(!c.active)throw new IllegalArgumentException("El cliente está inactivo");BigDecimal outstanding=loans.pendingOriginalCapitalByDni(c.dni);if(overdue(c.dni))throw new IllegalArgumentException("Cliente con cuotas vencidas: debe regularizar su situación");if(outstanding.add(amount).compareTo(LIMIT)>0)throw new IllegalArgumentException("El capital original activo global excedería S/ 10,000. Disponible: S/ "+LIMIT.subtract(outstanding));
   // Bloqueo transaccional por agencia: dos asesores simultáneos no pueden pasar el tope.
   agencies.findByIdForUpdate(user.agency.id).orElseThrow(()->new IllegalArgumentException("Sucursal no encontrada."));
+  Long cashSessionId=lockCashSessionForDisbursement(user.agency.id,amount);
   BigDecimal agencyUsed=loans.activeOriginalCapitalByAgency(user.agency.id);
   if(agencyUsed.add(amount).compareTo(AGENCY_LIMIT)>0)throw new IllegalArgumentException("La sucursal excedería S/ 50,000 de capital original activo. Disponible: S/ "+AGENCY_LIMIT.subtract(agencyUsed).max(ZERO));
-  Loan l=new Loan();l.client=c;l.documentType=borrower.type();l.borrowerDocument=borrower.document();l.responsibleDni=c.dni;l.documentLink=borrower.link();l.company=borrower.link()==null?null:borrower.link().company;l.borrowerName=l.company!=null?l.company.legalName:c.names+" "+c.surnames;l.representativeName=borrower.link()==null?null:borrower.link().representativeName;l.representativeRole=borrower.link()==null?null:borrower.link().representativeRole;l.agency=user.agency;l.createdBy=user;l.principal=amount.setScale(2,RoundingMode.HALF_UP);l.outstandingPrincipal=l.principal;l.installments=count;l.insurance=false;l.disbursedAt=LoanCalendar.todayInLima();l.acceptanceRecordedAt=java.time.Instant.now();loans.saveAndFlush(l);generateSchedule(l);return loanView(l);}
+  Loan l=new Loan();l.client=c;l.documentType=borrower.type();l.borrowerDocument=borrower.document();l.responsibleDni=c.dni;l.documentLink=borrower.link();l.company=borrower.link()==null?null:borrower.link().company;l.borrowerName=l.company!=null?l.company.legalName:c.names+" "+c.surnames;l.representativeName=borrower.link()==null?null:borrower.link().representativeName;l.representativeRole=borrower.link()==null?null:borrower.link().representativeRole;l.agency=user.agency;l.createdBy=user;l.principal=amount.setScale(2,RoundingMode.HALF_UP);l.outstandingPrincipal=l.principal;l.installments=count;l.insurance=false;l.disbursedAt=LoanCalendar.todayInLima();l.acceptanceRecordedAt=java.time.Instant.now();loans.saveAndFlush(l);generateSchedule(l);registerLoanDisbursement(cashSessionId,user,l);return loanView(l);}
  void generateSchedule(Loan l){for(Installment row:calculateSchedule(l))installments.save(row);}
  List<Installment> calculateSchedule(Loan l){List<Installment> planned=new ArrayList<>();BigDecimal monthly=BigDecimal.valueOf(Math.pow(1.30,30.0/360.0)-1).setScale(12,RoundingMode.HALF_UP);MathContext mc=new MathContext(18,RoundingMode.HALF_UP);BigDecimal factor=BigDecimal.ONE.add(monthly).pow(l.installments,mc);BigDecimal annuityDenominator=BigDecimal.ONE.subtract(BigDecimal.ONE.divide(factor,mc));BigDecimal pay=l.principal.multiply(monthly).divide(annuityDenominator,2,RoundingMode.HALF_UP);BigDecimal balance=l.principal;for(int n=1;n<=l.installments;n++){BigDecimal interest=balance.multiply(monthly).setScale(2,RoundingMode.HALF_UP);BigDecimal principal=n==l.installments?balance:pay.subtract(interest).max(ZERO).min(balance);BigDecimal insurance=l.insurance?balance.multiply(new BigDecimal("0.0005")).setScale(2,RoundingMode.HALF_UP):ZERO;Installment i=new Installment();i.loan=l;i.number=n;i.dueDate=LoanCalendar.dueDate(l.disbursedAt,n);i.principalDue=principal;i.interestDue=interest;i.insuranceDue=insurance;planned.add(i);balance=balance.subtract(principal);}return planned;}
  boolean overdue(String dni){return loans.findByClientDniAndStatus(dni,"ACTIVO").stream().flatMap(l->installments.findByLoanIdOrderByNumber(l.id).stream()).anyMatch(i->i.dueDate.isBefore(LoanCalendar.todayInLima())&&i.outstanding().signum()>0);}
