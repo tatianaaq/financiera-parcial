@@ -36,17 +36,20 @@ class MercadoPagoService {
     private final InstallmentRepository installments;
     private final MercadoPagoOrderRepository orders;
     private final MercadoPagoClient mercadoPagoClient;
+    private final PaymentService paymentService;
     private final TransactionTemplate transactions;
 
     MercadoPagoService(
             InstallmentRepository installments,
             MercadoPagoOrderRepository orders,
             MercadoPagoClient mercadoPagoClient,
+            PaymentService paymentService,
             PlatformTransactionManager transactionManager
     ) {
         this.installments = installments;
         this.orders = orders;
         this.mercadoPagoClient = mercadoPagoClient;
+        this.paymentService = paymentService;
         this.transactions = new TransactionTemplate(transactionManager);
     }
 
@@ -55,7 +58,7 @@ class MercadoPagoService {
             BigDecimal requestedAmount,
             AppUser actor
     ) {
-        PreparedOrder prepared = transactions.execute(
+        PreparedOrder prepared = transactions.<PreparedOrder>execute(
                 status -> prepareOrder(installmentId, requestedAmount, actor)
         );
 
@@ -93,7 +96,7 @@ class MercadoPagoService {
             );
         }
 
-        MercadoPagoCheckoutResponse saved = transactions.execute(
+        MercadoPagoCheckoutResponse saved = transactions.<MercadoPagoCheckoutResponse>execute(
                 status -> saveCheckoutResult(prepared.orderId(), result)
         );
         if (saved == null) {
@@ -316,6 +319,60 @@ class MercadoPagoService {
                 order.id, order.loan.id, order.installment.id,
                 order.amount, order.status, order.checkoutUrl
         );
+    }
+
+    public void processWebhookEvent(JsonNode payload) {
+        if (payload == null) {
+            return;
+        }
+        String resourceId = payload.path("data").path("id").asText("");
+        if (resourceId.isBlank()) {
+            resourceId = payload.path("id").asText("");
+        }
+        if (resourceId.isBlank()) {
+            return;
+        }
+
+        JsonNode remoteOrder = mercadoPagoClient.getOrder(resourceId);
+        String externalRef = remoteOrder.path("external_reference").asText("");
+        String mpStatus = remoteOrder.path("status").asText("").toLowerCase();
+
+        MercadoPagoOrder order = findOrder(resourceId, externalRef);
+
+        BigDecimal expectedAmount = order.amount.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal remoteAmount = remoteOrder.hasNonNull("total_amount")
+                ? new BigDecimal(remoteOrder.path("total_amount").asText()).setScale(2, RoundingMode.HALF_UP)
+                : expectedAmount;
+
+        if (remoteAmount.compareTo(expectedAmount) != 0) {
+            throw new IllegalStateException(
+                    "El importe reportado por Mercado Pago (" + remoteAmount
+                            + ") no coincide con la orden (" + expectedAmount + ")"
+            );
+        }
+
+        if ("approved".equals(mpStatus) || "paid".equals(mpStatus) || "processed".equals(mpStatus)) {
+            String operationRef = remoteOrder.path("id").asText(resourceId);
+            paymentService.processApprovedMercadoPagoOrder(order, remoteAmount, operationRef);
+            order.status = "PAID";
+            orders.save(order);
+        } else if ("rejected".equals(mpStatus) || "failed".equals(mpStatus)) {
+            order.status = "FAILED";
+            orders.save(order);
+        } else if ("cancelled".equals(mpStatus) || "canceled".equals(mpStatus) || "expired".equals(mpStatus)) {
+            order.status = "CANCELED";
+            orders.save(order);
+        }
+    }
+
+    private MercadoPagoOrder findOrder(String mpOrderId, String externalRef) {
+        return orders.findAll().stream()
+                .filter(o -> (mpOrderId != null && !mpOrderId.isBlank() && mpOrderId.equals(o.mercadoPagoOrderId))
+                        || (externalRef != null && !externalRef.isBlank() && externalRef.equals(o.externalReference)))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Orden de Mercado Pago no encontrada: " + mpOrderId
+                ));
     }
 
     private String titleFor(Installment installment, Loan loan) {
