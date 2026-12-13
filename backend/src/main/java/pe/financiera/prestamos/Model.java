@@ -163,6 +163,35 @@ import java.time.LocalDate;
  public void setInsuranceAmount(BigDecimal v){this.insuranceAmount=v;}
 }
 
+/** Cash tables are mapped so Hibernate-created test schemas match Flyway V6. */
+@Entity @Table(name="cash_sessions") class CashSession {
+ @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
+ @ManyToOne(optional=false) @JoinColumn(name="agency_id",nullable=false) Agency agency;
+ @ManyToOne(optional=false) @JoinColumn(name="opened_by_id",nullable=false) AppUser openedBy;
+ @Column(name="opened_at",nullable=false,columnDefinition="timestamp with time zone default current_timestamp") java.time.Instant openedAt;
+ @Column(name="opening_amount",nullable=false,precision=15,scale=2) BigDecimal openingAmount;
+ @Column(nullable=false,length=12) String status="OPEN";
+ @ManyToOne @JoinColumn(name="closed_by_id") AppUser closedBy;
+ @Column(name="closed_at") java.time.Instant closedAt;
+ @Column(name="expected_amount",precision=15,scale=2) BigDecimal expectedAmount;
+ @Column(name="counted_amount",precision=15,scale=2) BigDecimal countedAmount;
+ @Column(name="difference_amount",precision=15,scale=2) BigDecimal differenceAmount;
+ @Column(name="closing_note",length=500) String closingNote;
+ CashSession(){}
+}
+
+@Entity @Table(name="cash_movements") class CashMovement {
+ @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;
+ @ManyToOne(optional=false) @JoinColumn(name="session_id",nullable=false) CashSession session;
+ @ManyToOne(optional=false) @JoinColumn(name="recorded_by_id",nullable=false) AppUser recordedBy;
+ @Column(name="created_at",nullable=false,columnDefinition="timestamp with time zone default current_timestamp") java.time.Instant createdAt;
+ @Column(name="movement_type",nullable=false,length=20) String movementType;
+ @Column(nullable=false,precision=15,scale=2) BigDecimal amount;
+ @Column(nullable=false,length=500) String description;
+ @Column(name="request_key",nullable=false,length=64,unique=true) String requestKey;
+ CashMovement(){}
+}
+
 /** RUC20: persona jurídica prestataria, distinta del DNI usado para medir el riesgo. */
 @Entity @Table(name="companies") class Company {
  @Id @GeneratedValue(strategy=GenerationType.IDENTITY) Long id;

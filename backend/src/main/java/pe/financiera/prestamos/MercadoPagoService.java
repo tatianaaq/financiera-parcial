@@ -337,12 +337,20 @@ class MercadoPagoService {
         String externalRef = remoteOrder.path("external_reference").asText("");
         String mpStatus = remoteOrder.path("status").asText("").toLowerCase();
 
+        if (resourceId.isBlank() || externalRef.isBlank() || mpStatus.isBlank()
+                || !remoteOrder.hasNonNull("total_amount")) {
+            throw new IllegalStateException("Mercado Pago devolvió una orden incompleta; no se registró el pago.");
+        }
+
         MercadoPagoOrder order = findOrder(resourceId, externalRef);
+        if (!externalRef.equals(order.externalReference)
+                || (order.mercadoPagoOrderId != null && !order.mercadoPagoOrderId.equals(resourceId))) {
+            throw new IllegalStateException("La referencia de la orden remota no coincide con la orden local.");
+        }
 
         BigDecimal expectedAmount = order.amount.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal remoteAmount = remoteOrder.hasNonNull("total_amount")
-                ? new BigDecimal(remoteOrder.path("total_amount").asText()).setScale(2, RoundingMode.HALF_UP)
-                : expectedAmount;
+        BigDecimal remoteAmount = new BigDecimal(remoteOrder.path("total_amount").asText())
+                .setScale(2, RoundingMode.HALF_UP);
 
         if (remoteAmount.compareTo(expectedAmount) != 0) {
             throw new IllegalStateException(

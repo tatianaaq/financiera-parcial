@@ -2,6 +2,7 @@ package pe.financiera.prestamos;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
@@ -9,9 +10,13 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.LocalDate;
+import java.io.IOException;
+import java.util.Locale;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 @Service
@@ -82,9 +87,9 @@ public class PaymentService {
         Long installmentId = order.installment != null ? order.installment.id : null;
         Long loanId = order.loan != null ? order.loan.id : null;
 
-        Installment installment = installmentRepository.findById(installmentId)
+        Installment installment = installmentRepository.findByIdForUpdate(installmentId)
                 .orElseThrow(() -> new IllegalArgumentException("Cuota asociada no encontrada"));
-        Loan loan = loanRepository.findById(loanId)
+        Loan loan = loanRepository.findByIdForUpdate(loanId)
                 .orElseThrow(() -> new IllegalArgumentException("Préstamo asociado no encontrado"));
 
         AppUser advisor = order.createdBy != null
@@ -97,7 +102,7 @@ public class PaymentService {
         Payment payment = new Payment();
         payment.loan = loan;
         payment.registeredBy = advisor;
-        payment.paidAt = LocalDate.now();
+        payment.paidAt = LoanCalendar.todayInLima();
         payment.amount = amount;
         payment.method = "MERCADO_PAGO";
         payment.reference = effectiveRef;
@@ -114,9 +119,9 @@ public class PaymentService {
 
     @Transactional
     public Payment registerCashPayment(Long installmentId, BigDecimal amountInput, String reference, AppUser currentUser) {
-        Installment installment = installmentRepository.findById(installmentId)
+        Installment installment = installmentRepository.findByIdForUpdate(installmentId)
                 .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada"));
-        Loan loan = loanRepository.findById(installment.loan.id)
+        Loan loan = loanRepository.findByIdForUpdate(installment.loan.id)
                 .orElseThrow(() -> new IllegalArgumentException("Préstamo no encontrado"));
 
         validateAdvisorAndAgency(currentUser, loan);
@@ -128,13 +133,13 @@ public class PaymentService {
                 : "CASH-" + loan.id + "-" + installment.id + "-" + System.currentTimeMillis();
 
         if (findExistingPaymentByMethodAndReference("CASH", effectiveRef) != null) {
-            throw new IllegalStateException("Ya existe un pago en efectivo con esa referencia: " + effectiveRef);
+            throw new PaymentConflictException("Ya existe un pago en efectivo con esa referencia: " + effectiveRef);
         }
 
         Payment payment = new Payment();
         payment.loan = loan;
         payment.registeredBy = currentUser;
-        payment.paidAt = LocalDate.now();
+        payment.paidAt = LoanCalendar.todayInLima();
         payment.amount = amount;
         payment.method = "CASH";
         payment.reference = effectiveRef;
@@ -151,9 +156,9 @@ public class PaymentService {
             String operationCode,
             MultipartFile receiptFile,
             AppUser currentUser) {
-        Installment installment = installmentRepository.findById(installmentId)
+        Installment installment = installmentRepository.findByIdForUpdate(installmentId)
                 .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada"));
-        Loan loan = loanRepository.findById(installment.loan.id)
+        Loan loan = loanRepository.findByIdForUpdate(installment.loan.id)
                 .orElseThrow(() -> new IllegalArgumentException("Préstamo no encontrado"));
 
         validateAdvisorAndAgency(currentUser, loan);
@@ -163,9 +168,12 @@ public class PaymentService {
         if (operationCode == null || operationCode.isBlank()) {
             throw new IllegalArgumentException("El código de operación es obligatorio para transferencias");
         }
-        String normalizedRef = operationCode.trim();
+        String normalizedRef = operationCode.trim().toUpperCase(Locale.ROOT);
+        if (normalizedRef.length() > 255) {
+            throw new IllegalArgumentException("El código de operación no puede exceder 255 caracteres.");
+        }
         if (findExistingPaymentByMethodAndReference("TRANSFER", normalizedRef) != null) {
-            throw new IllegalStateException("Ya existe un pago registrado con el código de operación: " + normalizedRef);
+            throw new PaymentConflictException("Ya existe un pago registrado con el código de operación: " + normalizedRef);
         }
 
         validateReceiptFile(receiptFile);
@@ -174,7 +182,7 @@ public class PaymentService {
         Payment payment = new Payment();
         payment.loan = loan;
         payment.registeredBy = currentUser;
-        payment.paidAt = LocalDate.now();
+        payment.paidAt = LoanCalendar.todayInLima();
         payment.amount = amount;
         payment.method = "TRANSFER";
         payment.reference = normalizedRef;
@@ -186,31 +194,60 @@ public class PaymentService {
     }
 
     @Transactional(readOnly = true)
-    public List<Payment> getLoanPaymentsHistory(Long loanId) {
-        if (!loanRepository.existsById(loanId)) {
-            throw new IllegalArgumentException("Préstamo no encontrado: " + loanId);
+    public List<PaymentHistoryItem> getLoanPaymentsHistory(Long loanId, AppUser actor) {
+        if (actor == null || !actor.enabled) throw new AccessDeniedException("Usuario no autenticado.");
+        Loan loan = loanRepository.findById(loanId)
+                .orElseThrow(() -> new IllegalArgumentException("Préstamo no encontrado: " + loanId));
+        if (!"ADMIN".equals(actor.role) && (!"ADVISOR".equals(actor.role)
+                || actor.agency == null || loan.agency == null
+                || !actor.agency.id.equals(loan.agency.id))) {
+            throw new AccessDeniedException("No tienes acceso al historial de pagos de este préstamo.");
         }
-        return paymentRepository.findByLoanIdOrderByPaidAtDesc(loanId);
+        List<Payment> payments = paymentRepository.findByLoanIdOrderByPaidAtDesc(loanId);
+        if (payments.isEmpty()) return List.of();
+
+        List<Long> paymentIds = payments.stream().map(payment -> payment.id).toList();
+        Map<Long, PaymentAllocation> allocationByPaymentId = allocationRepository
+                .findByPayment_IdIn(paymentIds).stream()
+                .collect(Collectors.toMap(
+                        allocation -> allocation.payment.id,
+                        Function.identity(),
+                        (first, ignored) -> first
+                ));
+
+        return payments.stream().map(payment -> {
+            PaymentAllocation allocation = allocationByPaymentId.get(payment.id);
+            Installment installment = allocation != null ? allocation.installment : null;
+            return new PaymentHistoryItem(
+                    payment.id,
+                    payment.paidAt,
+                    payment.amount,
+                    payment.method,
+                    installment != null ? installment.id : null,
+                    installment != null ? installment.number : null,
+                    payment.reference,
+                    allocation != null ? "APLICADO" : "REGISTRADO",
+                    payment.receiptImageData
+            );
+        }).toList();
     }
 
     private Payment findExistingPaymentByMethodAndReference(String method, String reference) {
         if (reference == null || reference.isBlank()) {
             return null;
         }
-        return paymentRepository.findAll().stream()
-                .filter(p -> method.equalsIgnoreCase(p.method) && reference.equalsIgnoreCase(p.reference))
-                .findFirst()
+        return paymentRepository.findFirstByMethodIgnoreCaseAndReferenceIgnoreCase(method, reference)
                 .orElse(null);
     }
 
     private void validateAdvisorAndAgency(AppUser user, Loan loan) {
-        if (user == null) {
-            throw new SecurityException("Usuario no autenticado");
-        }
+        if (user == null || !user.enabled || !"ADVISOR".equals(user.role)
+                || user.agency == null || !user.agency.enabled)
+            throw new AccessDeniedException("Se requiere un asesor autenticado de una sucursal habilitada.");
         Long userAgencyId = user.agency != null ? user.agency.id : null;
         Long loanAgencyId = loan.agency != null ? loan.agency.id : null;
-        if (userAgencyId != null && loanAgencyId != null && !userAgencyId.equals(loanAgencyId)) {
-            throw new SecurityException("El préstamo no pertenece a la sucursal del asesor");
+        if (loanAgencyId == null || !userAgencyId.equals(loanAgencyId)) {
+            throw new AccessDeniedException("El préstamo no pertenece a la sucursal del asesor");
         }
     }
 
@@ -218,13 +255,16 @@ public class PaymentService {
         if (amountInput == null || amountInput.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("El importe del pago debe ser mayor que cero");
         }
+        if (amountInput.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("El importe debe tener como máximo dos decimales.");
+        }
         return amountInput.setScale(2, RoundingMode.HALF_UP);
     }
 
     private void validateAmountAgainstInstallment(BigDecimal amount, Installment installment) {
         BigDecimal outstanding = installment.outstanding().setScale(2, RoundingMode.HALF_UP);
         if (outstanding.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalStateException("La cuota ya no tiene saldo pendiente");
+            throw new PaymentConflictException("La cuota ya no tiene saldo pendiente");
         }
         if (amount.compareTo(outstanding) > 0) {
             throw new IllegalArgumentException("El importe (" + amount + ") supera el saldo pendiente de la cuota (" + outstanding + ")");
@@ -239,9 +279,58 @@ public class PaymentService {
             throw new IllegalArgumentException("El comprobante excede el tamaño máximo permitido de 5 MB");
         }
         String contentType = file.getContentType();
-        if (contentType == null || !ALLOWED_RECEIPT_TYPES.contains(contentType.toLowerCase())) {
+        if (contentType == null || !ALLOWED_RECEIPT_TYPES.contains(contentType.toLowerCase(Locale.ROOT))) {
             throw new IllegalArgumentException("Formato de comprobante no permitido. Use JPG, PNG, WEBP o PDF");
         }
+        byte[] content;
+        try {
+            content = file.getBytes();
+        } catch (IOException exception) {
+            throw new IllegalArgumentException("No se pudo leer el comprobante adjunto.", exception);
+        }
+        if (!matchesContentType(contentType, content)) {
+            throw new IllegalArgumentException("El contenido del comprobante no coincide con el formato declarado.");
+        }
+    }
+
+    private boolean matchesContentType(String contentType, byte[] content) {
+        return switch (contentType.toLowerCase(Locale.ROOT)) {
+            case "application/pdf" -> containsPdfHeader(content);
+            case "image/png" -> startsWith(content,
+                    new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a});
+            case "image/jpeg" -> content.length >= 3
+                    && (content[0] & 0xff) == 0xff
+                    && (content[1] & 0xff) == 0xd8
+                    && (content[2] & 0xff) == 0xff;
+            case "image/webp" -> content.length >= 12
+                    && content[0] == 'R' && content[1] == 'I' && content[2] == 'F' && content[3] == 'F'
+                    && content[8] == 'W' && content[9] == 'E' && content[10] == 'B' && content[11] == 'P';
+            default -> false;
+        };
+    }
+
+    private boolean startsWith(byte[] content, byte[] signature) {
+        if (content.length < signature.length) return false;
+        for (int index = 0; index < signature.length; index++) {
+            if (content[index] != signature[index]) return false;
+        }
+        return true;
+    }
+
+    private boolean containsPdfHeader(byte[] content) {
+        byte[] signature = new byte[]{'%', 'P', 'D', 'F', '-'};
+        int lastStart = Math.min(content.length - signature.length, 1024);
+        for (int start = 0; start <= lastStart; start++) {
+            boolean found = true;
+            for (int index = 0; index < signature.length; index++) {
+                if (content[start + index] != signature[index]) {
+                    found = false;
+                    break;
+                }
+            }
+            if (found) return true;
+        }
+        return false;
     }
 
     private String uploadReceiptToSupabase(Long loanId, Long installmentId, MultipartFile file) {
@@ -313,5 +402,11 @@ public class PaymentService {
         allocation.interestAmount = interestAlloc;
         allocation.insuranceAmount = insuranceAlloc;
         allocationRepository.save(allocation);
+    }
+}
+
+class PaymentConflictException extends RuntimeException {
+    PaymentConflictException(String message) {
+        super(message);
     }
 }

@@ -82,6 +82,7 @@ class FinancieraSmokeTest {
 
         TestRestTemplate trujillo = rest.withBasicAuth("asesor.trujillo", "TestPass123!");
         TestRestTemplate chimbote = rest.withBasicAuth("asesor.chimbote", "TestPass123!");
+        ensureCashOpen(trujillo);
         assertEquals(HttpStatus.FORBIDDEN, trujillo.getForEntity(url("/api/dashboard/agencies"), Map.class).getStatusCode(),
                 "Agency-wide metrics must be reserved for the administrator.");
         jsonPeClient.respond("87654321", new JsonPeDniResponse(true, "exito",
@@ -246,8 +247,8 @@ class FinancieraSmokeTest {
         assertTrue(trujilloLoans.stream().anyMatch(l -> ((Number)l.get("id")).longValue() == loanId));
         assertTrue(chimboteLoans.stream().noneMatch(l -> ((Number)l.get("id")).longValue() == loanId));
         assertFalse(loanResponse.getBody().containsKey("insurance"), "The new-loan API must not expose insurance.");
-        assertEquals(HttpStatus.NOT_FOUND, trujillo.getForEntity(url("/api/payments"), Map.class).getStatusCode(),
-                "The standalone payments module must not be exposed by the API.");
+        assertEquals(HttpStatus.METHOD_NOT_ALLOWED, trujillo.getForEntity(url("/api/payments"), Map.class).getStatusCode(),
+                "Payment creation is available through POST; GET collection access is not exposed.");
 
         List<?> branchClients = chimbote.getForObject(url("/api/clients"), List.class);
         assertNotNull(branchClients);
@@ -272,6 +273,14 @@ class FinancieraSmokeTest {
         assertEquals(HttpStatus.BAD_REQUEST, admin.exchange(url("/api/loans"), HttpMethod.POST,
                 new HttpEntity<>(request), Map.class).getStatusCode(),
                 "An administrator without an assigned branch must not originate loans.");
+    }
+
+    private void ensureCashOpen(TestRestTemplate advisor) {
+        Map state=advisor.getForObject(url("/api/cash"),Map.class);
+        if(!Boolean.TRUE.equals(state.get("open"))) {
+            ResponseEntity<Map> opened=advisor.postForEntity(url("/api/cash/open"),Map.of(),Map.class);
+            assertTrue(opened.getStatusCode().is2xxSuccessful(),opened.toString());
+        }
     }
 
     @Test

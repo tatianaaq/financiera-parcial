@@ -26,11 +26,22 @@ class CrossAgencyLoanTest {
     Long clientId;
 
     @BeforeEach void setUp() {
+        openCash("piura");
+        openCash("chimbote");
         Client c = new Client();
         c.dni=String.format("87%06d",NEXT.getAndIncrement());
         c.names="CLIENTE"; c.surnames="DE PRUEBA";
         c.agency=agencies.findByName("Piura").orElseThrow();
         clientId=clients.saveAndFlush(c).id;
+    }
+
+    private void openCash(String agency) {
+        TestRestTemplate advisor=rest.withBasicAuth("asesor."+agency,"TestPass123!");
+        Map state=advisor.getForObject("http://localhost:"+port+"/api/cash",Map.class);
+        if(Boolean.TRUE.equals(state.get("open"))) return;
+        ResponseEntity<Map> response=advisor
+                .postForEntity("http://localhost:"+port+"/api/cash/open",Map.of(),Map.class);
+        assertTrue(response.getStatusCode().is2xxSuccessful(),response.toString());
     }
 
     ResponseEntity<Map> send(String agency, String url, String amount) {

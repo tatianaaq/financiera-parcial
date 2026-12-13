@@ -200,7 +200,7 @@ class CashController {
   // Primera sesión: S/ 50,000. Sesiones posteriores: saldo calculado en el último cierre.
   BigDecimal openingAmount = carriedBalance(u.agency.id).setScale(2);
   jdbc.update(
-    "INSERT INTO cash_sessions(agency_id, opened_by_id, opening_amount) VALUES (?,?,?)",
+    "INSERT INTO cash_sessions(agency_id, opened_by_id, opened_at, opening_amount, status) VALUES (?,?,now(),?,'OPEN')",
     u.agency.id, u.id, openingAmount
   );
   return state(u.agency.id);

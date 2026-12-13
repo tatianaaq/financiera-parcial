@@ -16,7 +16,7 @@ interface UserRepository extends JpaRepository<AppUser,Long>{ Optional<AppUser> 
 interface ClientRepository extends JpaRepository<Client,Long>{
  Optional<Client> findByIdAndAgency_Id(Long id,Long agencyId);
  boolean existsByDni(String dni);
- Optional<Client> findByDni(String dni);
+ @EntityGraph(attributePaths="agency") Optional<Client> findByDni(String dni);
  @Query("select c from Client c where c.agency.id=:agencyId and c.dni=:dni") Optional<Client> findForAgency(@Param("agencyId") Long agencyId,@Param("dni") String dni);
  @Query("select c from Client c where c.agency.id=:agencyId and (lower(c.dni) like lower(concat('%',:q,'%')) or lower(c.names) like lower(concat('%',:q,'%')) or lower(c.surnames) like lower(concat('%',:q,'%'))) order by c.id desc") List<Client> searchForAgency(@Param("agencyId") Long agencyId,@Param("q") String q);
  List<Client> findAllByAgency_IdOrderByIdDesc(Long agencyId);
@@ -55,7 +55,15 @@ List<Installment> findByLoanIdInOrderByDueDate(@Param("ids") Collection<Long> id
  @Query("select i from Installment i join fetch i.loan where i.id=:id")
  Optional<Installment> findByIdForUpdate(@Param("id") Long id);
 }
-interface PaymentRepository extends JpaRepository<Payment,Long>{ List<Payment> findAllByOrderByIdDesc(); @Query("select p from Payment p where p.loan.id=:loanId order by p.paidAt desc") List<Payment> findByLoanIdOrderByPaidAtDesc(@Param("loanId") Long loanId); boolean existsByMethodAndReference(String method,String reference); }interface AllocationRepository extends JpaRepository<PaymentAllocation,Long>{}
+interface PaymentRepository extends JpaRepository<Payment,Long>{
+ List<Payment> findAllByOrderByIdDesc();
+ @Query("select p from Payment p where p.loan.id=:loanId order by p.paidAt desc")
+ List<Payment> findByLoanIdOrderByPaidAtDesc(@Param("loanId") Long loanId);
+ Optional<Payment> findFirstByMethodIgnoreCaseAndReferenceIgnoreCase(String method,String reference);
+}
+interface AllocationRepository extends JpaRepository<PaymentAllocation,Long>{
+ List<PaymentAllocation> findByPayment_IdIn(Collection<Long> paymentIds);
+}
 
 interface CompanyRepository extends JpaRepository<Company,Long>{ Optional<Company> findByRuc(String ruc); }
 interface DocumentLinkRepository extends JpaRepository<DocumentLink,Long>{ Optional<DocumentLink> findByDocumentNumber(String documentNumber); }

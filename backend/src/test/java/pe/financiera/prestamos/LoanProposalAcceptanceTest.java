@@ -34,6 +34,11 @@ class LoanProposalAcceptanceTest {
     Map<String,Object> proposal(){return Map.of("clientId",clientId,"amount","900","installments","3");}
 
     @BeforeEach void newClient() {
+        Map state=advisor().getForObject(url("/api/cash"),Map.class);
+        if(!Boolean.TRUE.equals(state.get("open"))) {
+            ResponseEntity<Map> cash=advisor().postForEntity(url("/api/cash/open"),Map.of(),Map.class);
+            assertTrue(cash.getStatusCode().is2xxSuccessful(),cash.toString());
+        }
         Client client = new Client();
         client.dni=String.format("93%06d",SEQ.getAndIncrement());
         client.names="PRUEBA";client.surnames="ACEPTACION";
