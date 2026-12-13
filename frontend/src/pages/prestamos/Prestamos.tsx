@@ -18,6 +18,7 @@ import type {
 } from '../../types/models';
 
 import { Modal } from '../../components/Modal';
+import { QRCodeSVG } from 'qrcode.react';
 import { SkeletonRows } from '../../components/SkeletonRows';
 
 import {
@@ -65,8 +66,16 @@ type EvaluationBody = {
   documentNumber: string;
 };
 
+type MercadoPagoCheckoutResponse = {
+  orderId: number;
+  loanId: number;
+  installmentId: number;
+  amount: number | string;
+  status: string;
+  checkoutUrl: string;
+};
+
 type DocumentFilter = 'all' | 'DNI' | 'RUC10' | 'RUC20';
-type LoanStatusFilter = 'all' | 'ACTIVO' | 'FINALIZADO';
 type View = 'list' | 'detail' | 'schedule';
 
 function loanCode(id: number): string {
@@ -128,7 +137,63 @@ function getLoanType(
 function loanStatusText(status: string): string {
   if (status === 'ACTIVO') return 'Activo';
   if (status === 'FINALIZADO') return 'Finalizado';
+  if (status === 'JUDICIAL') return 'Judicial';
   return status;
+}
+
+// Devuelve el domingo de la semana actual usando la fecha de Perú.
+// Se trabaja con YYYY-MM-DD como fecha calendario para evitar desfases horarios.
+function currentWeekEndInLimaIso(): string {
+  const today = todayInLimaIso();
+  const [year, month, day] = today.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const dayOfWeek = date.getUTCDay(); // domingo = 0
+  const daysUntilSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+  date.setUTCDate(date.getUTCDate() + daysUntilSunday);
+  return [
+    date.getUTCFullYear(),
+    String(date.getUTCMonth() + 1).padStart(2, '0'),
+    String(date.getUTCDate()).padStart(2, '0')
+  ].join('-');
+}
+
+function installmentColorClass(row: Installment): string {
+  // El pago tiene prioridad: una cuota cancelada siempre es negra.
+  if (row.status === 'PAGADA' || Number(row.outstanding) <= 0) return 'pagada';
+
+  const dueDate = String(row.dueDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 'sin-alerta';
+
+  const today = todayInLimaIso();
+  const weekEnd = currentWeekEndInLimaIso();
+
+  // Solo se asignan los cuatro colores exigidos.
+  // Las cuotas futuras fuera de esta semana conservan el estilo normal de la tabla.
+  if (dueDate < today) return 'vencida';
+  if (dueDate === today) return 'vence-hoy';
+  if (dueDate <= weekEnd) return 'vence-semana';
+  return 'sin-alerta';
+}
+
+function loanAlertClass(loan: Loan): string {
+  if (loan.installmentAlert) {
+    const alert = loan.installmentAlert.toLowerCase().replace(/_/g, '-');
+    return alert === 'al-dia' ? 'sin-alerta' : alert;
+  }
+  if (loan.hasOverdueInstallments) return 'moroso';
+  if (loan.hasDueToday) return 'vence-hoy';
+  if (loan.hasDueThisWeek) return 'vence-semana';
+  if (Number(loan.totalOutstanding ?? loan.outstandingPrincipal) <= 0) return 'pagada';
+  return 'sin-alerta';
+}
+
+function loanAlertText(loan: Loan): string {
+  const alert = loanAlertClass(loan);
+  if (alert === 'moroso') return 'Moroso';
+  if (alert === 'vence-hoy') return 'Vence hoy';
+  if (alert === 'vence-semana') return 'Vence esta semana';
+  if (alert === 'pagada') return 'Pagado';
+  return '—';
 }
 
 function installmentStatusText(status: string): string {
@@ -138,10 +203,25 @@ function installmentStatusText(status: string): string {
   return status;
 }
 
+function installmentDisplayText(row: Installment): string {
+  const color = installmentColorClass(row);
+  if (color === 'vence-hoy') return 'Vence hoy';
+  if (color === 'vence-semana') return 'Vence esta semana';
+  if (color === 'vencida') return 'Morosa';
+  if (color === 'pagada') return 'Pagada';
+  return installmentStatusText(row.status);
+}
+
 function ScheduleTable({
-                         rows
+                         rows,
+                         canGenerateQr,
+                         qrLoadingInstallmentId,
+                         onGenerateQr
                        }: {
   rows: Installment[];
+  canGenerateQr: boolean;
+  qrLoadingInstallmentId: number | null;
+  onGenerateQr: (row: Installment) => void;
 }) {
   return (
       <div className="prestamos-table-scroll">
@@ -156,12 +236,13 @@ function ScheduleTable({
             <th>Pagado</th>
             <th>Saldo de cuota</th>
             <th>Estado</th>
+            {canGenerateQr && <th>Pago</th>}
           </tr>
           </thead>
 
           <tbody>
           {rows.map(row => (
-              <tr key={row.id}>
+              <tr key={row.id} className={`prestamos-cuota-fila ${installmentColorClass(row)}`}>
                 <td>{row.number}</td>
                 <td>{formatDate(row.dueDate)}</td>
                 <td>
@@ -176,17 +257,29 @@ function ScheduleTable({
                 <td>{money(row.outstanding)}</td>
                 <td>
                 <span
-                    className={`prestamos-cuota-estado ${
-                        row.status === 'PAGADA'
-                            ? 'pagada'
-                            : row.status === 'VENCIDA'
-                                ? 'vencida'
-                                : 'pendiente'
-                    }`}
+                    className={`prestamos-cuota-estado ${installmentColorClass(row)}`}
                 >
-                  {installmentStatusText(row.status)}
+                  {installmentDisplayText(row)}
                 </span>
                 </td>
+                {canGenerateQr && (
+                    <td>
+                      {Number(row.outstanding) > 0 ? (
+                          <button
+                              type="button"
+                              className="prestamos-qr-generar-btn"
+                              disabled={qrLoadingInstallmentId === row.id}
+                              onClick={() => onGenerateQr(row)}
+                          >
+                            {qrLoadingInstallmentId === row.id
+                                ? 'Generando…'
+                                : 'Generar QR'}
+                          </button>
+                      ) : (
+                          <span className="prestamos-qr-sin-accion">—</span>
+                      )}
+                    </td>
+                )}
               </tr>
           ))}
           </tbody>
@@ -232,9 +325,6 @@ export function Prestamos({
   const [documentFilter, setDocumentFilter] =
       useState<DocumentFilter>('all');
 
-  const [statusFilter, setStatusFilter] =
-      useState<LoanStatusFilter>('all');
-
   const [agencyId, setAgencyId] =
       useState(initialAgencyId ?? '');
 
@@ -270,6 +360,15 @@ export function Prestamos({
   const [selectedLoan, setSelectedLoan] = useState<Loan>();
   const [schedule, setSchedule] = useState<Installment[]>([]);
   const [contractOpen, setContractOpen] = useState(false);
+  const [qrCheckout, setQrCheckout] =
+      useState<MercadoPagoCheckoutResponse | null>(null);
+  const [qrPaymentInstallment, setQrPaymentInstallment] =
+      useState<Installment | null>(null);
+  const [qrPaymentMode, setQrPaymentMode] =
+      useState<'full' | 'partial'>('full');
+  const [qrPartialAmount, setQrPartialAmount] = useState('');
+  const [qrLoadingInstallmentId, setQrLoadingInstallmentId] =
+      useState<number | null>(null);
 
   // Obtener préstamos desde el backend
   const load = useCallback(async () => {
@@ -297,6 +396,24 @@ export function Prestamos({
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Actualiza la cartera al cambiar el día en Perú. Así, si el módulo queda
+  // abierto al iniciar un nuevo mes, vuelve a consultar al backend y recalcula
+  // qué préstamos tienen cuotas pendientes del mes vigente.
+  useEffect(() => {
+    let currentDate = todayInLimaIso();
+
+    const intervalId = window.setInterval(() => {
+      const nextDate = todayInLimaIso();
+
+      if (nextDate !== currentDate) {
+        currentDate = nextDate;
+        void load();
+      }
+    }, 60_000);
+
+    return () => window.clearInterval(intervalId);
   }, [load]);
 
   // Agencias disponibles para el administrador
@@ -437,15 +554,20 @@ export function Prestamos({
             documentFilter === 'all' ||
             getLoanType(loan) === documentFilter;
 
-        const statusMatches =
-            statusFilter === 'all' ||
-            loan.status === statusFilter;
-
+        const hasSearch = Boolean(normalizedName || documentQuery.trim());
+        // Vista inicial: préstamos activos con cuotas vencidas o pendientes del mes.
+        // Los históricos (finalizados o judiciales) aparecen únicamente al buscar
+        // por nombre o documento. La condición mensual llega calculada del backend
+        // con la fecha actual de Lima cada vez que se cargan los préstamos.
+        const visibilityMatches = hasSearch || (
+            loan.status === 'ACTIVO' &&
+            Boolean(loan.hasOverdueInstallments || loan.hasCurrentMonthInstallments)
+        );
         return (
             nameMatches &&
             documentMatches &&
             typeMatches &&
-            statusMatches
+            visibilityMatches
         );
       })
       .sort((a, b) => b.id - a.id);
@@ -454,7 +576,6 @@ export function Prestamos({
     setNameQuery('');
     setDocumentQuery('');
     setDocumentFilter('all');
-    setStatusFilter('all');
     setAgencyId('');
   }
 
@@ -727,6 +848,93 @@ export function Prestamos({
     }
   }
 
+  function generateMercadoPagoQr(row: Installment) {
+    if (!isAdvisor) {
+      notify('Solo el asesor de la sucursal puede generar el QR de pago.', true);
+      return;
+    }
+
+    if (!selectedLoan || selectedLoan.status !== 'ACTIVO') {
+      notify('Solo se pueden generar QR para préstamos activos.', true);
+      return;
+    }
+
+    if (Number(row.outstanding) <= 0) {
+      notify('Esta cuota ya no tiene saldo pendiente.', true);
+      return;
+    }
+
+    if (qrLoadingInstallmentId !== null) return;
+
+    // Primero se elige el importe. El QR solo se solicita al confirmar.
+    setQrPaymentMode('full');
+    setQrPartialAmount('');
+    setQrPaymentInstallment(row);
+  }
+
+  async function createMercadoPagoQr() {
+    const row = qrPaymentInstallment;
+    if (!row || qrLoadingInstallmentId !== null) return;
+
+    const balance = Number(row.outstanding);
+    const selectedAmount = qrPaymentMode === 'full'
+        ? balance
+        : Number(qrPartialAmount);
+
+    if (!Number.isFinite(selectedAmount) || selectedAmount <= 0) {
+      notify('Ingresa un importe mayor que cero.', true);
+      return;
+    }
+
+    const amount = Number(selectedAmount.toFixed(2));
+    if (amount <= 0 || amount > Number(balance.toFixed(2))) {
+      notify('El importe no puede superar el saldo pendiente de la cuota.', true);
+      return;
+    }
+
+    setQrLoadingInstallmentId(row.id);
+
+    try {
+      const result = await api<MercadoPagoCheckoutResponse>(
+          '/mercadopago/checkout',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              installmentId: row.id,
+              amount: amount.toFixed(2)
+            })
+          }
+      );
+
+      if (!result.checkoutUrl) {
+        throw new Error('Mercado Pago no devolvió la dirección de pago.');
+      }
+
+      let checkout: URL;
+      try {
+        checkout = new URL(result.checkoutUrl);
+      } catch {
+        throw new Error('Mercado Pago devolvió una dirección de pago inválida.');
+      }
+
+      if (checkout.protocol !== 'https:') {
+        throw new Error('La dirección de pago no utiliza una conexión segura.');
+      }
+
+      setQrPaymentInstallment(null);
+      setQrCheckout(result);
+    } catch (error) {
+      notify(
+          error instanceof Error
+              ? error.message
+              : 'No se pudo generar el QR de Mercado Pago.',
+          true
+      );
+    } finally {
+      setQrLoadingInstallmentId(null);
+    }
+  }
+
   function backToLoans() {
     setView('list');
     setSelectedLoan(undefined);
@@ -757,6 +965,15 @@ export function Prestamos({
             Number(row.interest),
         0
     );
+
+    const qrBalance = qrPaymentInstallment
+        ? Number(qrPaymentInstallment.outstanding)
+        : 0;
+    const qrPartialValue = Number(qrPartialAmount);
+    const qrPartialValid = qrPartialAmount.trim() !== '' &&
+        Number.isFinite(qrPartialValue) &&
+        qrPartialValue > 0 &&
+        qrPartialValue <= qrBalance;
 
     return (
         <div className="loan-workspace prestamos-nuevo">
@@ -961,6 +1178,9 @@ export function Prestamos({
                       ? schedule
                       : schedule.slice(0, 5)
                 }
+                canGenerateQr={isAdvisor && selectedLoan.status === 'ACTIVO'}
+                qrLoadingInstallmentId={qrLoadingInstallmentId}
+                onGenerateQr={generateMercadoPagoQr}
             />
 
             <div className="prestamos-crono-pie">
@@ -995,6 +1215,119 @@ export function Prestamos({
               loan={selectedLoan}
               rows={schedule}
           />
+
+          {qrPaymentInstallment && (
+              <Modal
+                  title="Generar QR de pago"
+                  close={() => setQrPaymentInstallment(null)}
+                  modalClassName="mercadopago-payment-modal"
+              >
+                <div className="mercadopago-payment-content">
+                  <div className="mercadopago-payment-balance">
+                    <span>Saldo pendiente</span>
+                    <strong>{money(qrBalance)}</strong>
+                  </div>
+
+                  <div className="mercadopago-payment-options">
+                    <button
+                        type="button"
+                        className={`mercadopago-payment-option${qrPaymentMode === 'full' ? ' active' : ''}`}
+                        aria-pressed={qrPaymentMode === 'full'}
+                        onClick={() => {
+                          setQrPaymentMode('full');
+                          setQrPartialAmount('');
+                        }}
+                    >
+                      <span>Pago completo</span>
+                      <strong>{money(qrBalance)}</strong>
+                    </button>
+
+                    <button
+                        type="button"
+                        className={`mercadopago-payment-option${qrPaymentMode === 'partial' ? ' active' : ''}`}
+                        aria-pressed={qrPaymentMode === 'partial'}
+                        onClick={() => setQrPaymentMode('partial')}
+                    >
+                      <span>Pago parcial</span>
+                      <small>Elegir importe</small>
+                    </button>
+                  </div>
+
+                  {qrPaymentMode === 'partial' && (
+                      <label className="mercadopago-payment-amount">
+                        <span>Monto a pagar (S/)</span>
+                        <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0.01"
+                            max={qrBalance.toFixed(2)}
+                            step="0.01"
+                            placeholder="0.00"
+                            value={qrPartialAmount}
+                            onChange={event => setQrPartialAmount(event.target.value)}
+                            autoFocus
+                        />
+                      </label>
+                  )}
+
+                  <div className="mercadopago-payment-footer">
+                    <button
+                        type="button"
+                        className="prestamos-btn-primary"
+                        disabled={qrLoadingInstallmentId === qrPaymentInstallment.id ||
+                            (qrPaymentMode === 'partial' && !qrPartialValid)}
+                        onClick={() => void createMercadoPagoQr()}
+                    >
+                      {qrLoadingInstallmentId === qrPaymentInstallment.id
+                          ? 'Generando…'
+                          : 'Generar QR'}
+                    </button>
+                  </div>
+                </div>
+              </Modal>
+          )}
+
+          {qrCheckout && (
+              <Modal
+                  title="Código QR de Mercado Pago"
+                  close={() => setQrCheckout(null)}
+                  modalClassName="mercadopago-qr-modal"
+              >
+                <div className="mercadopago-qr-content">
+                  <div className="mercadopago-qr-resumen">
+                    <span>IMPORTE FIJADO PARA ESTA OPERACIÓN</span>
+                    <strong>{money(qrCheckout.amount)}</strong>
+                    <small>
+                      Préstamo N.° {String(qrCheckout.loanId).padStart(6, '0')}
+                      {' · '}Cuota N.° {qrCheckout.installmentId}
+                    </small>
+                  </div>
+
+                  <div className="mercadopago-qr-marco">
+                    <QRCodeSVG
+                        value={qrCheckout.checkoutUrl}
+                        size={248}
+                        level="M"
+                        includeMargin
+                    />
+                  </div>
+
+                  <p className="mercadopago-qr-aviso">
+                    Escanea para abrir Mercado Pago y completar el pago.
+                  </p>
+
+                  <div className="mercadopago-qr-acciones">
+                    <button
+                        type="button"
+                        className="prestamos-btn-primary"
+                        onClick={() => setQrCheckout(null)}
+                    >
+                      Cerrar QR
+                    </button>
+                  </div>
+                </div>
+              </Modal>
+          )}
 
           {contractOpen && (
               <ContratoPrestamo
@@ -1033,29 +1366,30 @@ export function Prestamos({
             </div>
 
             <div className="prestamos-main-actions">
-              <button
-                  type="button"
-                  className="prestamos-btn-outline"
-                  onClick={() => setShowNationalSearch(true)}
-              >
-                Consultar DNI
-              </button>
-              <button
-                  type="button"
-                  className="prestamos-btn-outline"
-                  onClick={goToClients}
-              >
-                Registrar RUC 10 / 20 →
-              </button>
-
               {isAdvisor && (
-                  <button
-                      type="button"
-                      className="prestamos-btn-primary"
-                      onClick={() => void newLoan()}
-                  >
-                    + Otorgar préstamo
-                  </button>
+                  <>
+                    <button
+                        type="button"
+                        className="prestamos-btn-outline"
+                        onClick={() => setShowNationalSearch(true)}
+                    >
+                      Consultar DNI
+                    </button>
+                    <button
+                        type="button"
+                        className="prestamos-btn-outline"
+                        onClick={goToClients}
+                    >
+                      Registrar RUC 10 / 20 →
+                    </button>
+                    <button
+                        type="button"
+                        className="prestamos-btn-primary"
+                        onClick={() => void newLoan()}
+                    >
+                      + Otorgar préstamo
+                    </button>
+                  </>
               )}
             </div>
           </header>
@@ -1112,23 +1446,6 @@ export function Prestamos({
               </select>
             </label>
 
-            <label className="prestamos-field">
-              Préstamos
-
-              <select
-                  value={statusFilter}
-                  onChange={event =>
-                      setStatusFilter(
-                          event.target.value as LoanStatusFilter
-                      )
-                  }
-              >
-                <option value="all">Todos</option>
-                <option value="ACTIVO">Activos</option>
-                <option value="FINALIZADO">Finalizados</option>
-              </select>
-            </label>
-
             {isAdmin && (
                 <label className="prestamos-field">
                   Agencia
@@ -1180,6 +1497,13 @@ export function Prestamos({
           </span>
           </div>
 
+          <div className="prestamos-leyenda-colores" aria-label="Leyenda de vencimientos">
+            <span><i className="color-moroso" /> Moroso</span>
+            <span><i className="color-hoy" /> Vence hoy</span>
+            <span><i className="color-semana" /> Vence esta semana</span>
+            <span><i className="color-pagada" /> Pagada</span>
+          </div>
+
           <div className="prestamos-table-scroll">
             <table className="prestamos-table">
               <thead>
@@ -1192,6 +1516,7 @@ export function Prestamos({
                 <th>Capital pendiente</th>
                 <th>Cuotas</th>
                 <th>Estado</th>
+                <th>Alerta de cuotas</th>
                 <th>Acción</th>
               </tr>
               </thead>
@@ -1199,7 +1524,7 @@ export function Prestamos({
               <tbody>
               {loading ? (
                   <SkeletonRows
-                      columns={isAdmin ? 9 : 8}
+                      columns={isAdmin ? 10 : 9}
                       rows={4}
                   />
               ) : visible.length ? (
@@ -1254,6 +1579,15 @@ export function Prestamos({
                           </td>
 
                           <td>
+                            <span className={`prestamos-alerta-cuotas ${loanAlertClass(loan)}`}>
+                              {loanAlertText(loan)}
+                              {loan.overdueInstallmentCount
+                                ? ` · ${loan.overdueInstallmentCount} atrasada${loan.overdueInstallmentCount === 1 ? '' : 's'}`
+                                : ''}
+                            </span>
+                          </td>
+
+                          <td>
                             <button
                                 type="button"
                                 className="prestamos-cronograma-btn"
@@ -1271,7 +1605,7 @@ export function Prestamos({
               ) : (
                   <tr>
                     <td
-                        colSpan={isAdmin ? 9 : 8}
+                        colSpan={isAdmin ? 10 : 9}
                         className="prestamos-empty"
                     >
                       No se encontraron préstamos con
