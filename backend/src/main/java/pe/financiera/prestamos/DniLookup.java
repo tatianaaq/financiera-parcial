@@ -80,7 +80,7 @@ class JsonPeClient {
         } catch (RestClientResponseException error) {
             int status = error.getStatusCode().value();
             if (status == 404) throw new DniLookupException(404, "JSON.pe no encontró ese DNI.");
-            if (status == 401 || status == 403) throw new DniLookupException(502, "JSON.pe rechazó la credencial configurada. Revísala en IntelliJ.");
+            if (status == 401 || status == 403) throw new DniLookupException(502, "JSON.pe rechazó la credencial configurada. Revisa DNI_API_KEY en Render > Environment del backend.");
             if (status == 429) throw new DniLookupException(429, "JSON.pe alcanzó su límite de consultas o créditos. Inténtalo más tarde.");
             if (status >= 500) throw new DniLookupException(503, "JSON.pe no está disponible temporalmente.");
             throw new DniLookupException(502, "JSON.pe rechazó la consulta. Verifica los datos e inténtalo más tarde.");
