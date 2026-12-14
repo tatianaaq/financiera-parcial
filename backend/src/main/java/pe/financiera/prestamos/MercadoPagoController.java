@@ -3,6 +3,8 @@ package pe.financiera.prestamos;
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -23,7 +25,11 @@ record MercadoPagoCheckoutRequest(
 
         @NotNull(message = "Ingresa el importe que deseas cobrar.")
         @DecimalMin(value = "0.01", message = "El importe debe ser mayor que cero.")
-        BigDecimal amount
+        BigDecimal amount,
+
+        @NotBlank(message = "Ingresa el correo del cliente para Mercado Pago.")
+        @Email(message = "Ingresa un correo válido para el pagador.")
+        String payerEmail
 ) {}
 
 record ApiErrorResponse(String error) {}
@@ -60,7 +66,7 @@ class MercadoPagoController {
                 .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado."));
 
         MercadoPagoCheckoutResponse result = mercadoPagoService.createOrder(
-                request.installmentId(), request.amount(), actor
+                request.installmentId(), request.amount(), request.payerEmail(), actor
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }

@@ -40,6 +40,8 @@ class MercadoPagoOrder {
 
     @Column(nullable = false, precision = 15, scale = 2)
     BigDecimal amount;
+    @Column(name = "payer_email", length = 128)
+    String payerEmail;
 
     @Column(nullable = false, length = 3)
     String currency = "PEN";

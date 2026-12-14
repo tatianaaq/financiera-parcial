@@ -367,6 +367,7 @@ export function Prestamos({
   const [qrPaymentMode, setQrPaymentMode] =
       useState<'full' | 'partial'>('full');
   const [qrPartialAmount, setQrPartialAmount] = useState('');
+  const [qrPayerEmail, setQrPayerEmail] = useState('');
   const [qrLoadingInstallmentId, setQrLoadingInstallmentId] =
       useState<number | null>(null);
 
@@ -869,12 +870,17 @@ export function Prestamos({
     // Primero se elige el importe. El QR solo se solicita al confirmar.
     setQrPaymentMode('full');
     setQrPartialAmount('');
+    setQrPayerEmail('');
     setQrPaymentInstallment(row);
   }
 
   async function createMercadoPagoQr() {
     const row = qrPaymentInstallment;
     if (!row || qrLoadingInstallmentId !== null) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(qrPayerEmail.trim())) {
+      notify('Ingresa el correo válido del cliente para Mercado Pago.', true);
+      return;
+    }
 
     const balance = Number(row.outstanding);
     const selectedAmount = qrPaymentMode === 'full'
@@ -901,7 +907,8 @@ export function Prestamos({
             method: 'POST',
             body: JSON.stringify({
               installmentId: row.id,
-              amount: amount.toFixed(2)
+              amount: amount.toFixed(2),
+              payerEmail: qrPayerEmail.trim()
             })
           }
       );
@@ -970,6 +977,7 @@ export function Prestamos({
         ? Number(qrPaymentInstallment.outstanding)
         : 0;
     const qrPartialValue = Number(qrPartialAmount);
+    const qrPayerEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(qrPayerEmail.trim());
     const qrPartialValid = qrPartialAmount.trim() !== '' &&
         Number.isFinite(qrPartialValue) &&
         qrPartialValue > 0 &&
@@ -1228,6 +1236,20 @@ export function Prestamos({
                     <strong>{money(qrBalance)}</strong>
                   </div>
 
+                  <label className="mercadopago-payment-amount">
+                    <span>Correo del cliente</span>
+                    <input
+                        type="email"
+                        value={qrPayerEmail}
+                        onChange={event => setQrPayerEmail(event.target.value)}
+                        maxLength={128}
+                        autoComplete="email"
+                        placeholder="cliente@correo.com"
+                        required
+                    />
+                    <small>Mercado Pago lo requiere para abrir el checkout.</small>
+                  </label>
+
                   <div className="mercadopago-payment-options">
                     <button
                         type="button"
@@ -1274,7 +1296,7 @@ export function Prestamos({
                     <button
                         type="button"
                         className="prestamos-btn-primary"
-                        disabled={qrLoadingInstallmentId === qrPaymentInstallment.id ||
+                        disabled={qrLoadingInstallmentId === qrPaymentInstallment.id || !qrPayerEmailValid ||
                             (qrPaymentMode === 'partial' && !qrPartialValid)}
                         onClick={() => void createMercadoPagoQr()}
                     >

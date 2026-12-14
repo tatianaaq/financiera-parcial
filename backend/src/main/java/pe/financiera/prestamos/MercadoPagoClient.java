@@ -110,6 +110,7 @@ class MercadoPagoClient {
             BigDecimal amount,
             String title,
             String description,
+            String payerEmail,
             String idempotencyKey
     ) {
         HttpHeaders headers = authHeaders();
@@ -124,6 +125,8 @@ class MercadoPagoClient {
         body.put("external_reference", externalReference);
         body.put("total_amount", amount.toPlainString());
         body.put("description", description);
+        body.put("expiration_time", "PT15M");
+        body.put("payer", Map.of("email", payerEmail));
         body.put("items", List.of(Map.of(
                 "title", title,
                 "description", description,
