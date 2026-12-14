@@ -1,6 +1,7 @@
 package pe.financiera.prestamos;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.*;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -33,6 +34,7 @@ public class PaymentService {
     private final LoanRepository loanRepository;
     private final MercadoPagoOrderRepository mercadoPagoOrderRepository;
     private final UserRepository userRepository;
+    private final JdbcTemplate jdbcTemplate;
     private final RestTemplate restTemplate;
     private final String supabaseUrl;
     private final String supabaseServiceRoleKey;
@@ -45,6 +47,7 @@ public class PaymentService {
             LoanRepository loanRepository,
             MercadoPagoOrderRepository mercadoPagoOrderRepository,
             UserRepository userRepository,
+            JdbcTemplate jdbcTemplate,
             @Value("${supabase.url:}") String supabaseUrl,
             @Value("${supabase.service-role-key:}") String supabaseServiceRoleKey,
             @Value("${supabase.storage-bucket:comprobantes-pagos}") String storageBucket) {
@@ -54,6 +57,7 @@ public class PaymentService {
         this.loanRepository = loanRepository;
         this.mercadoPagoOrderRepository = mercadoPagoOrderRepository;
         this.userRepository = userRepository;
+        this.jdbcTemplate = jdbcTemplate;
         this.restTemplate = new RestTemplate();
         this.supabaseUrl = supabaseUrl;
         this.supabaseServiceRoleKey = supabaseServiceRoleKey;
@@ -146,9 +150,36 @@ public class PaymentService {
 
         Payment savedPayment = paymentRepository.save(payment);
         applyAllocationAndUpdateBalances(savedPayment, installment, loan, amount);
+        registerCashIncome(savedPayment, currentUser);
         return savedPayment;
     }
 
+    private void registerCashIncome(Payment payment, AppUser user) {
+        // Serializa el ingreso con el cierre y con los desembolsos de la sucursal.
+        jdbcTemplate.queryForObject(
+                "SELECT id FROM agencies WHERE id=? AND enabled=true FOR UPDATE",
+                Long.class, user.agency.id
+        );
+        List<Long> sessions = jdbcTemplate.queryForList(
+                "SELECT id FROM cash_sessions WHERE agency_id=? AND status='OPEN' FOR UPDATE",
+                Long.class, user.agency.id
+        );
+        if (sessions.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "No puedes registrar un pago en efectivo: primero debes abrir la caja de la sucursal."
+            );
+        }
+        jdbcTemplate.update("""
+                INSERT INTO cash_movements(
+                    session_id, recorded_by_id, created_at, movement_type,
+                    amount, description, request_key
+                ) VALUES (?, ?, now(), 'INCOME', ?, ?, ?)
+                """,
+                sessions.get(0), user.id, payment.amount,
+                "Pago en efectivo #" + payment.id + " - préstamo #" + payment.loan.id,
+                "cash-payment-" + payment.id
+        );
+    }
     @Transactional
     public Payment registerTransferPayment(
             Long installmentId,
