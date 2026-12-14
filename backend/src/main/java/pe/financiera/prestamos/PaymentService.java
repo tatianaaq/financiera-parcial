@@ -12,6 +12,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.io.IOException;
+import java.time.LocalDate;
 import java.util.Locale;
 import java.util.Map;
 import java.util.List;
@@ -81,7 +82,7 @@ public class PaymentService {
         if (effectiveRef != null && !effectiveRef.isBlank()) {
             Payment existing = findExistingPaymentByMethodAndReference("MERCADO_PAGO", effectiveRef);
             if (existing != null) {
-                order.status = "APPROVED";
+                order.status = "PAID";
                 order.payment = existing;
                 mercadoPagoOrderRepository.save(order);
                 return existing;
@@ -101,12 +102,13 @@ public class PaymentService {
                 : (loan.createdBy != null ? loan.createdBy : userRepository.findById(1L).orElse(null));
 
         BigDecimal amount = paidAmount.setScale(2, RoundingMode.HALF_UP);
-        validateAmountAgainstInstallment(amount, installment);
+        LocalDate paidOn = LoanCalendar.todayInLima();
+        validateAmountAgainstInstallment(amount, installment, paidOn);
 
         Payment payment = new Payment();
         payment.loan = loan;
         payment.registeredBy = advisor;
-        payment.paidAt = LoanCalendar.todayInLima();
+        payment.paidAt = paidOn;
         payment.amount = amount;
         payment.method = "MERCADO_PAGO";
         payment.reference = effectiveRef;
@@ -114,7 +116,7 @@ public class PaymentService {
         Payment savedPayment = paymentRepository.save(payment);
         applyAllocationAndUpdateBalances(savedPayment, installment, loan, amount);
 
-        order.status = "APPROVED";
+        order.status = "PAID";
         order.payment = savedPayment;
         mercadoPagoOrderRepository.save(order);
 
@@ -130,7 +132,8 @@ public class PaymentService {
 
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
-        validateAmountAgainstInstallment(amount, installment);
+        LocalDate paidOn = LoanCalendar.todayInLima();
+        validateAmountAgainstInstallment(amount, installment, paidOn);
 
         String effectiveRef = (reference != null && !reference.isBlank())
                 ? reference.trim()
@@ -143,7 +146,7 @@ public class PaymentService {
         Payment payment = new Payment();
         payment.loan = loan;
         payment.registeredBy = currentUser;
-        payment.paidAt = LoanCalendar.todayInLima();
+        payment.paidAt = paidOn;
         payment.amount = amount;
         payment.method = "CASH";
         payment.reference = effectiveRef;
@@ -194,7 +197,8 @@ public class PaymentService {
 
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
-        validateAmountAgainstInstallment(amount, installment);
+        LocalDate paidOn = LoanCalendar.todayInLima();
+        validateAmountAgainstInstallment(amount, installment, paidOn);
 
         if (operationCode == null || operationCode.isBlank()) {
             throw new IllegalArgumentException("El código de operación es obligatorio para transferencias");
@@ -213,7 +217,7 @@ public class PaymentService {
         Payment payment = new Payment();
         payment.loan = loan;
         payment.registeredBy = currentUser;
-        payment.paidAt = LoanCalendar.todayInLima();
+        payment.paidAt = paidOn;
         payment.amount = amount;
         payment.method = "TRANSFER";
         payment.reference = normalizedRef;
@@ -292,8 +296,8 @@ public class PaymentService {
         return amountInput.setScale(2, RoundingMode.HALF_UP);
     }
 
-    private void validateAmountAgainstInstallment(BigDecimal amount, Installment installment) {
-        BigDecimal outstanding = installment.outstanding().setScale(2, RoundingMode.HALF_UP);
+    private void validateAmountAgainstInstallment(BigDecimal amount, Installment installment, LocalDate paidOn) {
+        BigDecimal outstanding = installment.outstandingOn(paidOn).setScale(2, RoundingMode.HALF_UP);
         if (outstanding.compareTo(BigDecimal.ZERO) <= 0) {
             throw new PaymentConflictException("La cuota ya no tiene saldo pendiente");
         }
@@ -410,12 +414,14 @@ public class PaymentService {
         BigDecimal priPaid = installment.principalPaid != null ? installment.principalPaid : BigDecimal.ZERO;
         BigDecimal principalPending = priDue.subtract(priPaid).max(BigDecimal.ZERO);
         BigDecimal principalAlloc = remaining.min(principalPending).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal lateFeeAlloc = InstallmentLateFee.applyPayment(
+                installment, payment.paidAt, remaining.subtract(principalAlloc));
 
         installment.insurancePaid = insPaid.add(insuranceAlloc);
         installment.interestPaid = intPaid.add(interestAlloc);
         installment.principalPaid = priPaid.add(principalAlloc);
 
-        if (installment.outstanding().compareTo(BigDecimal.ZERO) == 0) {
+        if (installment.outstandingOn(payment.paidAt).signum() == 0) {
             installment.status = "PAGADA";
         }
         installmentRepository.save(installment);
@@ -432,6 +438,7 @@ public class PaymentService {
         allocation.principalAmount = principalAlloc;
         allocation.interestAmount = interestAlloc;
         allocation.insuranceAmount = insuranceAlloc;
+        allocation.lateFeeAmount = lateFeeAlloc;
         allocationRepository.save(allocation);
     }
 }

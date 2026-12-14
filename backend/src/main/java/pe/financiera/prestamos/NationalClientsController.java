@@ -106,7 +106,7 @@ class NationalClientsController {
                 .getResultStream()
                 .map(i -> new NationalInstallmentView(i.id, i.number, i.dueDate,
                         i.principalDue, i.interestDue, i.insuranceDue,
-                        i.principalPaid.add(i.interestPaid).add(i.insurancePaid),
+                        i.principalPaid.add(i.interestPaid).add(i.insurancePaid).add(i.lateFeePaid),
                         i.outstanding(), i.status))
                 .toList();
     }

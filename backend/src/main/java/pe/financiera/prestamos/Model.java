@@ -88,9 +88,19 @@ import java.time.LocalDate;
  int number; LocalDate dueDate;
  BigDecimal principalDue, interestDue, insuranceDue;
  BigDecimal principalPaid=BigDecimal.ZERO, interestPaid=BigDecimal.ZERO, insurancePaid=BigDecimal.ZERO;
+ @Column(nullable=false) boolean lateFeeEnabled;
+ @Column(nullable=false) BigDecimal lateFeeBalance=BigDecimal.ZERO;
+ @Column(nullable=false) BigDecimal lateFeePaid=BigDecimal.ZERO;
+ LocalDate lateFeeResumeOn;
  String status="PENDIENTE";
  Installment(){}
  BigDecimal outstanding(){
+  return outstandingOn(LoanCalendar.todayInLima());
+ }
+ BigDecimal outstandingOn(LocalDate date){
+  return scheduledOutstanding().add(InstallmentLateFee.pending(this,date));
+ }
+ BigDecimal scheduledOutstanding(){
   BigDecimal pDue=principalDue!=null?principalDue:BigDecimal.ZERO;
   BigDecimal pPaid=principalPaid!=null?principalPaid:BigDecimal.ZERO;
   BigDecimal iDue=interestDue!=null?interestDue:BigDecimal.ZERO;
@@ -149,6 +159,7 @@ import java.time.LocalDate;
  @ManyToOne(optional=false) Payment payment;
  @ManyToOne(optional=false) Installment installment;
  BigDecimal principalAmount, interestAmount, insuranceAmount;
+ @Column(nullable=false) BigDecimal lateFeeAmount=BigDecimal.ZERO;
  PaymentAllocation(){}
  public Long getId(){return id;}
  public Payment getPayment(){return payment;}
