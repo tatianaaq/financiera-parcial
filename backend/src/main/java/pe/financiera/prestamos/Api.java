@@ -2,6 +2,7 @@ package pe.financiera.prestamos;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
@@ -47,6 +48,8 @@ record AgencyView(Long id,String name,boolean enabled){}
 
 @RestController @RequestMapping("/api")
 class Api {
+ @Value("${LOAN_DEMO_LATE_FEE_ENABLED:false}")
+ private boolean demoLateFeeEnabled;
  private static final BigDecimal ZERO=BigDecimal.ZERO, LIMIT=new BigDecimal("10000.00"), AGENCY_LIMIT=new BigDecimal("50000.00"), TEA=new BigDecimal("0.30");
  private final JdbcTemplate jdbc;private final DocumentLinkRepository documentLinks;private final ClientRepository clients;private final LoanRepository loans;private final InstallmentRepository installments;private final UserRepository users;private final AgencyRepository agencies;private final DniVerificationService dniVerification;private final UbigeoCatalog ubigeos;
  Api(JdbcTemplate jdbc,ClientRepository c,LoanRepository l,InstallmentRepository i,UserRepository u,AgencyRepository a,DniVerificationService dniVerification,UbigeoCatalog ubigeos,DocumentLinkRepository documentLinks){this.jdbc=jdbc;this.documentLinks=documentLinks;clients=c;loans=l;installments=i;users=u;agencies=a;this.dniVerification=dniVerification;this.ubigeos=ubigeos;}
@@ -220,10 +223,27 @@ class Api {
   BigDecimal agencyUsed=loans.activeOriginalCapitalByAgency(user.agency.id);
   if(agencyUsed.add(amount).compareTo(AGENCY_LIMIT)>0)throw new IllegalArgumentException("La sucursal excedería S/ 50,000 de capital original activo. Disponible: S/ "+AGENCY_LIMIT.subtract(agencyUsed).max(ZERO));
   Loan l=new Loan();l.client=c;l.documentType=borrower.type();l.borrowerDocument=borrower.document();l.responsibleDni=c.dni;l.documentLink=borrower.link();l.company=borrower.link()==null?null:borrower.link().company;l.borrowerName=l.company!=null?l.company.legalName:c.names+" "+c.surnames;l.representativeName=borrower.link()==null?null:borrower.link().representativeName;l.representativeRole=borrower.link()==null?null:borrower.link().representativeRole;l.agency=user.agency;l.createdBy=user;l.principal=amount.setScale(2,RoundingMode.HALF_UP);l.outstandingPrincipal=l.principal;l.installments=count;l.insurance=false;l.disbursedAt=LoanCalendar.todayInLima();l.acceptanceRecordedAt=java.time.Instant.now();loans.saveAndFlush(l);generateSchedule(l);registerLoanDisbursement(cashSessionId,user,l);return loanView(l);}
- void generateSchedule(Loan l){for(Installment row:calculateSchedule(l))installments.save(row);}
+ void generateSchedule(Loan loan) {
+  for (Installment row : calculateSchedule(loan)) {
+   row.lateFeeEnabled = demoLateFeeEnabled;
+   installments.save(row);
+  }
+ }
  List<Installment> calculateSchedule(Loan l){List<Installment> planned=new ArrayList<>();BigDecimal monthly=BigDecimal.valueOf(Math.pow(1.30,30.0/360.0)-1).setScale(12,RoundingMode.HALF_UP);MathContext mc=new MathContext(18,RoundingMode.HALF_UP);BigDecimal factor=BigDecimal.ONE.add(monthly).pow(l.installments,mc);BigDecimal annuityDenominator=BigDecimal.ONE.subtract(BigDecimal.ONE.divide(factor,mc));BigDecimal pay=l.principal.multiply(monthly).divide(annuityDenominator,2,RoundingMode.HALF_UP);BigDecimal balance=l.principal;for(int n=1;n<=l.installments;n++){BigDecimal interest=balance.multiply(monthly).setScale(2,RoundingMode.HALF_UP);BigDecimal principal=n==l.installments?balance:pay.subtract(interest).max(ZERO).min(balance);BigDecimal insurance=l.insurance?balance.multiply(new BigDecimal("0.0005")).setScale(2,RoundingMode.HALF_UP):ZERO;Installment i=new Installment();i.loan=l;i.number=n;i.dueDate=LoanCalendar.dueDate(l.disbursedAt,n);i.principalDue=principal;i.interestDue=interest;i.insuranceDue=insurance;planned.add(i);balance=balance.subtract(principal);}return planned;}
  boolean overdue(String dni){return loans.findByClientDniAndStatus(dni,"ACTIVO").stream().flatMap(l->installments.findByLoanIdOrderByNumber(l.id).stream()).anyMatch(i->i.dueDate.isBefore(LoanCalendar.todayInLima())&&i.outstanding().signum()>0);}
- @GetMapping("/loans/{id}/schedule") List<Map<String,Object>> schedule(@PathVariable Long id,Authentication auth){Loan l=visibleLoan(id,actor(auth));return installments.findByLoanIdOrderByNumber(l.id).stream().map(i->Map.<String,Object>of("id",i.id,"number",i.number,"dueDate",i.dueDate,"principal",i.principalDue,"interest",i.interestDue,"paid",i.principalPaid.add(i.interestPaid).add(i.insurancePaid),"outstanding",i.outstanding(),"status",i.status)).toList();}
+ @GetMapping("/loans/{id}/schedule")
+ List<Map<String,Object>> schedule(@PathVariable Long id, Authentication auth) {
+  Loan loan = visibleLoan(id, actor(auth));
+  LocalDate today = LoanCalendar.todayInLima();
+  return installments.findByLoanIdOrderByNumber(loan.id).stream()
+      .map(row -> Map.<String,Object>of(
+          "id", row.id, "number", row.number, "dueDate", row.dueDate,
+          "principal", row.principalDue, "interest", row.interestDue,
+          "paid", row.principalPaid.add(row.interestPaid).add(row.insurancePaid).add(row.lateFeePaid),
+          "outstanding", row.outstandingOn(today), "status", row.status,
+          "lateFeeOutstanding", InstallmentLateFee.pending(row, today)))
+      .toList();
+ }
  Loan visibleLoan(Long id,AppUser user){Loan l=loans.findById(id).orElseThrow(()->new IllegalArgumentException("Préstamo no encontrado"));if(!admin(user)&&!l.agency.id.equals(user.agency.id))throw new org.springframework.security.access.AccessDeniedException("Este préstamo pertenece a otra sede");return l;}
  @GetMapping("/admin/agencies") List<AgencyView> agencies(){return agencies.findAll().stream().map(a->new AgencyView(a.id,a.name,a.enabled)).toList();}
  @GetMapping("/admin/users") List<Map<String,Object>> userList(){return users.findAll().stream().map(this::profile).toList();}

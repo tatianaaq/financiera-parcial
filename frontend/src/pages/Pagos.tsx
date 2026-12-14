@@ -327,6 +327,9 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
               <label className="payments-field"><span>Importe (S/)</span><input type="number" inputMode="decimal" min="0.01" max={balance} step="0.01" value={amount} onChange={event => setAmount(event.target.value)} readOnly={!partial} required /><small>Máximo para esta cuota: {money(balance)}</small></label>
 
               {mode === 'MERCADO_PAGO' && <label className="payments-field"><span>Correo del cliente</span><input type="email" value={payerEmail} onChange={event => setPayerEmail(event.target.value)} maxLength={128} autoComplete="email" required placeholder="cliente@correo.com" /><small>Mercado Pago lo requiere para abrir el checkout.</small></label>}
+              {Number(selectedInstallment?.lateFeeOutstanding ?? 0) > 0 && (
+                <div className="payments-hint">El saldo de la cuota incluye {money(selectedInstallment?.lateFeeOutstanding)} de mora.</div>
+              )}
               {mode === 'CASH' && <label className="payments-field"><span>Referencia / nota <small>Opcional</small></span><input value={reference} onChange={event => setReference(event.target.value)} maxLength={180} placeholder="Ej. recibo o detalle de caja" /></label>}
               {mode === 'TRANSFER' && <>
                 <label className="payments-field"><span>Código de operación</span><input value={referenceCode} onChange={event => setReferenceCode(event.target.value)} maxLength={100} autoComplete="off" required placeholder="Código indicado por el banco" /></label>
