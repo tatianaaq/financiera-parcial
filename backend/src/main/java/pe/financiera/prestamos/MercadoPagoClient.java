@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 
 import javax.crypto.Mac;
@@ -17,6 +18,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 record MercadoPagoOrderResult(
@@ -26,6 +28,12 @@ record MercadoPagoOrderResult(
 
 @Component
 class MercadoPagoClient {
+
+    private static final Set<String> REJECTED_ORDER_CODES = Set.of(
+            "required_properties", "unsupported_properties", "invalid_properties",
+            "property_value", "property_type", "invalid_total_amount",
+            "order_items_total_amount_mismatch", "invalid_email_for_sandbox"
+    );
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -174,13 +182,34 @@ class MercadoPagoClient {
         return parseJson(response.getBody());
     }
 
+    String checkoutErrorCode(RestClientResponseException exception) {
+        try {
+            JsonNode response = parseJson(exception.getResponseBodyAsString());
+            String code = response.path("errors").path(0).path("code").asText();
+            if (code.isBlank()) {
+                code = response.path("code").asText(response.path("error").asText());
+            }
+            if (REJECTED_ORDER_CODES.contains(code) || "invalid_credentials".equals(code)) {
+                return code;
+            }
+        } catch (RestClientException ignored) {
+            // A proxy may return a non-JSON error response.
+        }
+        return "unknown";
+    }
+
+    void requireAccessToken() {
+        if (accessToken == null || accessToken.isBlank()) {
+            throw new MercadoPagoCheckoutException("El servicio de pagos aún no tiene configuradas las credenciales.");
+        }
+    }
+
     private HttpHeaders authHeaders() {
+        requireAccessToken();
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(List.of(MediaType.APPLICATION_JSON));
-        if (accessToken != null && !accessToken.isBlank()) {
-            headers.setBearerAuth(accessToken);
-        }
+        headers.setBearerAuth(accessToken.strip());
         return headers;
     }
 

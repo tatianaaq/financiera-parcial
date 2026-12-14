@@ -105,6 +105,11 @@ class MercadoPagoController {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiErrorResponse(msg));
     }
 
+    @ExceptionHandler(MercadoPagoCheckoutException.class)
+    ResponseEntity<ApiErrorResponse> checkoutError(MercadoPagoCheckoutException e) {
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(new ApiErrorResponse(e.getMessage()));
+    }
+
     @ExceptionHandler(IllegalStateException.class)
     ResponseEntity<ApiErrorResponse> configurationError(IllegalStateException e) {
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(new ApiErrorResponse(
