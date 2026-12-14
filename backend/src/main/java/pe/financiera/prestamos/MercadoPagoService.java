@@ -1,11 +1,14 @@
 package pe.financiera.prestamos;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -29,6 +32,7 @@ class MercadoPagoOrderConflictException extends RuntimeException {
 
 @Service
 class MercadoPagoService {
+    private static final Logger log = LoggerFactory.getLogger(MercadoPagoService.class);
 
     private static final List<String> ACTIVE_STATUSES =
             List.of("CREATING", "PENDING", "PROCESSING", "CANCELING");
@@ -90,7 +94,16 @@ class MercadoPagoService {
                     prepared.description(),
                     prepared.idempotencyKey()
             );
+        } catch (RestClientResponseException e) {
+            String requestId = e.getResponseHeaders() != null
+                    ? e.getResponseHeaders().getFirst("x-request-id") : null;
+            log.warn("Mercado Pago rechazó la creación de la orden: http_status={}, request_id={}",
+                    e.getStatusCode().value(), requestId);
+            throw new IllegalStateException(
+                    "No se pudo confirmar la respuesta de Mercado Pago. Reintenta la operación.", e
+            );
         } catch (RestClientException e) {
+            log.warn("No se pudo conectar con Mercado Pago para crear la orden: {}", e.getClass().getSimpleName());
             throw new IllegalStateException(
                     "No se pudo confirmar la respuesta de Mercado Pago. Reintenta la operación.", e
             );

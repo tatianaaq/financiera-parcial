@@ -118,10 +118,18 @@ class MercadoPagoClient {
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
+        body.put("type", "online");
+        body.put("processing_mode", "manual");
+        body.put("capture_mode", "automatic_async");
         body.put("external_reference", externalReference);
         body.put("total_amount", amount.toPlainString());
-        body.put("title", title);
         body.put("description", description);
+        body.put("items", List.of(Map.of(
+                "title", title,
+                "description", description,
+                "quantity", 1,
+                "unit_price", amount.toPlainString()
+        )));
 
         var entity = new HttpEntity<>(body, headers);
         String url = normalizedBaseUrl() + "/v1/orders";
@@ -137,6 +145,9 @@ class MercadoPagoClient {
         }
         if (checkoutUrl.isBlank()) {
             checkoutUrl = json.path("sandbox_init_point").asText("");
+        }
+        if (id.isBlank() || checkoutUrl.isBlank()) {
+            throw new RestClientException("Mercado Pago no devolvió el identificador y checkout_url de la orden.");
         }
 
         return new MercadoPagoOrderResult(id, checkoutUrl);
