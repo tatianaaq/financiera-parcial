@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, money } from '../api/api';
 import type { Installment, Loan, Me } from '../types/models';
@@ -85,6 +85,8 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [showLoanPicker, setShowLoanPicker] = useState(false);
+  const registerPaymentRef = useRef<HTMLElement>(null);
 
   const hasLoanSearch = Boolean(nameFilter.trim() || documentFilter.trim() || documentTypeFilter !== 'TODOS');
   const visibleLoans = useMemo(() => {
@@ -180,6 +182,14 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
       .finally(() => { if (current) setDetailLoading(false); });
     return () => { current = false; };
   }, [selectedLoanId, refreshKey]);
+
+  useEffect(() => {
+    if (loading || loans.length === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      registerPaymentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [loading, loans.length]);
 
   const selectedLoan = loans.find(loan => String(loan.id) === selectedLoanId);
   const openInstallments = useMemo(() => installments.filter(row => Number(row.outstanding) > 0), [installments]);
@@ -302,15 +312,24 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
           </table></div>
         </section>
         <section className="payments-overview">
-          <label className="payments-loan-picker"><span>Préstamo</span><select value={selectedLoanId} onChange={event => { setDetailLoading(true); setInstallments([]); setHistory([]); setInstallmentId(''); setAmount(''); setSelectedLoanId(event.target.value); setCheckout(null); }}>
-            {visibleLoans.map(loan => <option key={loan.id} value={loan.id}>N.° {String(loan.id).padStart(6, '0')} · {loan.client}</option>)}
-          </select></label>
+          <div className="payments-loan-picker">
+            <span>Préstamo seleccionado</span>
+            {!showLoanPicker ? <>
+              <strong className="payments-loan-current">N.° {String(selectedLoan?.id ?? '').padStart(6, '0')} · {selectedLoan?.client ?? 'Cargando…'}</strong>
+              <button type="button" className="payments-loan-change" onClick={() => setShowLoanPicker(true)}>Cambiar préstamo</button>
+            </> : <>
+              <select aria-label="Cambiar préstamo" value={selectedLoanId} onChange={event => { const loan = visibleLoans.find(item => String(item.id) === event.target.value); if (loan) chooseLoan(loan); setShowLoanPicker(false); }}>
+                {visibleLoans.map(loan => <option key={loan.id} value={loan.id}>N.° {String(loan.id).padStart(6, '0')} · {loan.client}</option>)}
+              </select>
+              <button type="button" className="payments-loan-change" onClick={() => setShowLoanPicker(false)}>Cancelar</button>
+            </>}
+          </div>
           <article><span>Capital pendiente</span><strong>{money(selectedLoan?.outstandingPrincipal)}</strong><small>Saldo de capital del préstamo</small></article>
           <article><span>Saldo total del préstamo</span><strong>{money(selectedLoan?.totalOutstanding)}</strong><small>Capital, intereses y cargos pendientes</small></article>
         </section>
 
         <div className="payments-layout">
-          <section className="payments-panel payments-form-panel">
+          <section className="payments-panel payments-form-panel" ref={registerPaymentRef}>
             <div className="payments-section-title"><div><span className="payments-step">01</span><h4>Registrar un pago</h4></div><small>{detailLoading ? 'Actualizando cuotas…' : `${openInstallments.length} cuotas pendientes`}</small></div>
             {selectedLoan && selectedLoan.status !== 'ACTIVO' && <div className="payments-hint">Este préstamo está {selectedLoan.status.toLowerCase()}; solo puedes consultar el cronograma y el historial.</div>}
             <form onSubmit={event => void submitPayment(event)}>
