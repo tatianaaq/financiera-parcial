@@ -74,6 +74,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   const [mode, setMode] = useState<PaymentMode>('CASH');
   const [partial, setPartial] = useState(false);
   const [amount, setAmount] = useState('');
+  const [payerEmail, setPayerEmail] = useState('');
   const [reference, setReference] = useState('');
   const [referenceCode, setReferenceCode] = useState('');
   const [receipt, setReceipt] = useState<File | null>(null);
@@ -186,6 +187,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   const balance = Number(selectedInstallment?.outstanding ?? 0);
   const parsedAmount = Number(amount);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && Math.abs(parsedAmount * 100 - Math.round(parsedAmount * 100)) < 0.000001 && parsedAmount <= balance + 0.000001;
+  const validPayerEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim());
 
   function chooseInstallment(value: string) {
     setInstallmentId(value);
@@ -239,7 +241,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
     try {
       if (mode === 'MERCADO_PAGO') {
         const result = await api<Checkout>('/mercadopago/checkout', {
-          method: 'POST', body: JSON.stringify({ installmentId: selectedInstallment.id, amount: value.toFixed(2) })
+          method: 'POST', body: JSON.stringify({ installmentId: selectedInstallment.id, amount: value.toFixed(2), payerEmail: payerEmail.trim() })
         });
         const url = new URL(result.checkoutUrl);
         if (url.protocol !== 'https:') throw new Error('Mercado Pago devolvió una dirección de pago no segura.');
@@ -324,13 +326,14 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
               </fieldset>
               <label className="payments-field"><span>Importe (S/)</span><input type="number" inputMode="decimal" min="0.01" max={balance} step="0.01" value={amount} onChange={event => setAmount(event.target.value)} readOnly={!partial} required /><small>Máximo para esta cuota: {money(balance)}</small></label>
 
+              {mode === 'MERCADO_PAGO' && <label className="payments-field"><span>Correo del cliente</span><input type="email" value={payerEmail} onChange={event => setPayerEmail(event.target.value)} maxLength={128} autoComplete="email" required placeholder="cliente@correo.com" /><small>Mercado Pago lo requiere para abrir el checkout.</small></label>}
               {mode === 'CASH' && <label className="payments-field"><span>Referencia / nota <small>Opcional</small></span><input value={reference} onChange={event => setReference(event.target.value)} maxLength={180} placeholder="Ej. recibo o detalle de caja" /></label>}
               {mode === 'TRANSFER' && <>
                 <label className="payments-field"><span>Código de operación</span><input value={referenceCode} onChange={event => setReferenceCode(event.target.value)} maxLength={100} autoComplete="off" required placeholder="Código indicado por el banco" /></label>
                 <label className="payments-upload"><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={event => setReceipt(event.target.files?.[0] ?? null)} required /><span className="payments-upload-icon">↑</span><strong>{receipt ? receipt.name : 'Adjuntar comprobante'}</strong><small>{receipt ? `${(receipt.size / 1024 / 1024).toFixed(2)} MB · ${receipt.type}` : 'JPG, PNG, WEBP o PDF · máximo 5 MB'}</small></label>
               </>}
               {mode === 'MERCADO_PAGO' && <div className="payments-hint">Se generará un enlace seguro de Mercado Pago. El pago se reflejará en el historial cuando el proveedor confirme la operación.</div>}
-              <button className="payments-button primary" type="submit" disabled={busy || detailLoading || selectedLoan?.status !== 'ACTIVO' || !selectedInstallment || !validAmount || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
+              <button className="payments-button primary" type="submit" disabled={busy || detailLoading || selectedLoan?.status !== 'ACTIVO' || !selectedInstallment || !validAmount || (mode === 'MERCADO_PAGO' && !validPayerEmail) || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
                 {busy ? 'Procesando…' : mode === 'CASH' ? 'Registrar pago en efectivo' : mode === 'TRANSFER' ? 'Registrar transferencia' : 'Generar QR de pago'}
               </button>
             </form>

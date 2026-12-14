@@ -60,10 +60,12 @@ class MercadoPagoService {
     MercadoPagoCheckoutResponse createOrder(
             Long installmentId,
             BigDecimal requestedAmount,
+            String payerEmail,
             AppUser actor
     ) {
+        String normalizedPayerEmail = payerEmail == null ? "" : payerEmail.trim();
         PreparedOrder prepared = transactions.<PreparedOrder>execute(
-                status -> prepareOrder(installmentId, requestedAmount, actor)
+                status -> prepareOrder(installmentId, requestedAmount, normalizedPayerEmail, actor)
         );
 
         if (prepared == null) {
@@ -76,7 +78,7 @@ class MercadoPagoService {
             cancelPreviousOrder(prepared);
             // La orden anterior ya quedó cancelada o terminal. Se vuelve a validar
             // el saldo y se crea una orden nueva con el importe solicitado.
-            return createOrder(installmentId, requestedAmount, actor);
+            return createOrder(installmentId, requestedAmount, normalizedPayerEmail, actor);
         }
 
         if (prepared.checkoutUrl() != null && !prepared.checkoutUrl().isBlank()) {
@@ -92,6 +94,7 @@ class MercadoPagoService {
                     prepared.amount(),
                     prepared.title(),
                     prepared.description(),
+                    prepared.payerEmail(),
                     prepared.idempotencyKey()
             );
         } catch (RestClientResponseException e) {
@@ -123,6 +126,7 @@ class MercadoPagoService {
     private PreparedOrder prepareOrder(
             Long installmentId,
             BigDecimal requestedAmount,
+            String payerEmail,
             AppUser actor
     ) {
         if (actor == null || !"ADVISOR".equals(actor.role)) {
@@ -179,37 +183,45 @@ class MercadoPagoService {
         if (existing.isPresent()) {
             MercadoPagoOrder previous = existing.get();
 
-            if ("CANCELING".equals(previous.status)) {
-                if (previous.mercadoPagoOrderId == null || previous.mercadoPagoOrderId.isBlank()) {
-                    throw new MercadoPagoOrderConflictException(
-                            "La orden anterior está en proceso de cancelación y aún no tiene identificador de Mercado Pago. Reintenta en unos momentos."
-                    );
-                }
-                return preparedForCancellation(previous);
-            }
-
-            if (previous.amount.compareTo(amount) != 0) {
-                if (previous.mercadoPagoOrderId == null || previous.mercadoPagoOrderId.isBlank()) {
-                    throw new MercadoPagoOrderConflictException(
-                            "La orden anterior todavía se está creando. Espera su confirmación antes de cambiar el importe."
-                    );
-                }
-
-                previous.status = "CANCELING";
+            // Cierra intentos antiguos sin correo que nunca devolvieron un checkout.
+            if (previous.payerEmail == null && previous.mercadoPagoOrderId == null && previous.checkoutUrl == null) {
+                previous.status = "FAILED";
                 orders.saveAndFlush(previous);
-                return preparedForCancellation(previous);
+            } else {
+                boolean amountChanged = previous.amount.compareTo(amount) != 0;
+                boolean emailChanged = previous.payerEmail == null
+                        || !previous.payerEmail.equalsIgnoreCase(payerEmail);
+
+                if ("CANCELING".equals(previous.status)) {
+                    if (previous.mercadoPagoOrderId == null || previous.mercadoPagoOrderId.isBlank()) {
+                        throw new MercadoPagoOrderConflictException(
+                                "La orden anterior está en proceso de cancelación y aún no tiene identificador de Mercado Pago. Reintenta en unos momentos."
+                        );
+                    }
+                    return preparedForCancellation(previous);
+                }
+
+                if (amountChanged || emailChanged) {
+                    if (previous.mercadoPagoOrderId == null || previous.mercadoPagoOrderId.isBlank()) {
+                        throw new MercadoPagoOrderConflictException(
+                                "La orden anterior todavía se está creando. Espera su confirmación antes de cambiar el importe o el correo."
+                        );
+                    }
+
+                    previous.status = "CANCELING";
+                    orders.saveAndFlush(previous);
+                    return preparedForCancellation(previous);
+                }
+
+                // Reutiliza el checkout o reintenta con la misma clave y el mismo correo.
+                return new PreparedOrder(
+                        previous.id, loan.id, installment.id, previous.amount, previous.payerEmail,
+                        previous.status, previous.checkoutUrl, previous.externalReference,
+                        previous.idempotencyKey, titleFor(installment, loan),
+                        descriptionFor(installment, loan), false, previous.mercadoPagoOrderId
+                );
             }
-
-            // Mismo importe: devolver el checkout existente o reintentar su creación
-            // con la misma clave de idempotencia si la respuesta anterior se perdió.
-            return new PreparedOrder(
-                    previous.id, loan.id, installment.id, previous.amount,
-                    previous.status, previous.checkoutUrl, previous.externalReference,
-                    previous.idempotencyKey, titleFor(installment, loan),
-                    descriptionFor(installment, loan), false, previous.mercadoPagoOrderId
-            );
         }
-
         String externalReference = "mp_" + UUID.randomUUID().toString().replace("-", "");
         String idempotencyKey = MercadoPagoClient.newIdempotencyKey();
 
@@ -220,12 +232,13 @@ class MercadoPagoService {
         order.externalReference = externalReference;
         order.idempotencyKey = idempotencyKey;
         order.amount = amount;
+        order.payerEmail = payerEmail;
         order.currency = "PEN";
         order.status = "CREATING";
         orders.saveAndFlush(order);
 
         return new PreparedOrder(
-                order.id, loan.id, installment.id, amount, order.status, null,
+                order.id, loan.id, installment.id, amount, payerEmail, order.status, null,
                 externalReference, idempotencyKey, titleFor(installment, loan),
                 descriptionFor(installment, loan), false, null
         );
@@ -233,7 +246,7 @@ class MercadoPagoService {
 
     private PreparedOrder preparedForCancellation(MercadoPagoOrder order) {
         return new PreparedOrder(
-                order.id, order.loan.id, order.installment.id, order.amount,
+                order.id, order.loan.id, order.installment.id, order.amount, order.payerEmail,
                 order.status, order.checkoutUrl, order.externalReference,
                 order.idempotencyKey, titleFor(order.installment, order.loan),
                 descriptionFor(order.installment, order.loan), true,
@@ -416,6 +429,7 @@ class MercadoPagoService {
             Long loanId,
             Long installmentId,
             BigDecimal amount,
+            String payerEmail,
             String status,
             String checkoutUrl,
             String externalReference,
