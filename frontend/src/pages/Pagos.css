@@ -91,6 +91,44 @@
 .payments-empty h4 { margin: 14px 0 4px; color: #294762; }
 .payments-empty p { margin: 0; color: #8192a4; font-size: 12px; }
 
+.payments-loans-panel { display: grid; gap: 14px; margin-bottom: 14px; }
+.payments-loan-filters { display: grid; grid-template-columns: 1.3fr 1fr .8fr auto; align-items: end; gap: 12px; padding: 14px; border-radius: 11px; background: #f6f9fd; }
+.payments-loan-filters .payments-field { margin: 0; }
+.payments-alert-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 9px 12px; border: 1px solid #e6edf4; border-radius: 9px; color: #354d65; font-size: 11px; font-weight: 700; }
+.payments-alert-legend span::before { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 3px; content: ''; }
+.payments-alert-legend .overdue::before, .payments-alert-pill.overdue { background: #d9363e; }
+.payments-alert-legend .today::before, .payments-alert-pill.today { background: #f0c52b; }
+.payments-alert-legend .week::before, .payments-alert-pill.week { background: #2eae65; }
+.payments-alert-legend .paid::before, .payments-alert-pill.paid { background: #24272b; }
+.payments-loans-table { min-width: 1000px; }
+.payments-loans-table td { vertical-align: middle; }
+.payments-loan-row td:first-child { color: #176fc7; font-weight: 800; }
+.payments-loan-row.selected td { box-shadow: inset 0 1px #73a9e1, inset 0 -1px #73a9e1; }
+.payments-loan-row.overdue td { background: #fff3f3; }
+.payments-loan-row.today td { background: #fff9e8; }
+.payments-loan-row.week td { background: #f0fbf4; }
+.payments-loan-row.paid td { background: #f1f2f4; color: #30343a; }
+.payments-alert-pill { display: inline-block; padding: 5px 8px; border-radius: 7px; color: white; font-size: 10px; font-weight: 800; white-space: nowrap; }
+.payments-alert-pill.today { color: #4d3e00; }
+.payments-receipt-button { display: block; margin-top: 5px; padding: 0; border: 0; background: transparent; color: #176fc7; font: inherit; font-size: 10px; font-weight: 750; cursor: pointer; }
+.payment-print-overlay { position: fixed; z-index: 1200; inset: 0; display: grid; place-items: center; overflow: auto; padding: 24px; background: #152a40a8; }
+.payment-print-receipt { width: min(100%, 600px); padding: 34px; border-radius: 12px; background: #fff; color: #1f2933; box-shadow: 0 15px 50px #10233840; }
+.payment-print-receipt > header { display: flex; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 2px solid #213f5c; color: #213f5c; }
+.payment-print-kicker { margin: 22px 0 4px; color: #55738f; font-size: 10px; font-weight: 800; letter-spacing: .14em; }
+.payment-print-receipt h1 { margin: 0 0 14px; color: #183b5a; font-size: 23px; }
+.payment-print-notice { margin-bottom: 16px; padding: 10px 12px; border: 1px solid #efd89f; border-radius: 7px; background: #fff9e8; color: #70531b; font-size: 11px; line-height: 1.45; }
+.payment-print-receipt dl { margin: 0; border-top: 1px solid #e3e8ed; }
+.payment-print-receipt dl > div { display: flex; justify-content: space-between; gap: 18px; padding: 9px 2px; border-bottom: 1px solid #e9edf1; font-size: 12px; }
+.payment-print-receipt dt { color: #667786; }
+.payment-print-receipt dd { margin: 0; color: #213e58; font-weight: 700; text-align: right; }
+.payment-print-receipt .payment-print-total { margin-top: 4px; padding: 12px 8px; background: #f0f6fc; font-size: 15px; font-weight: 800; }
+.payment-print-footnote { margin: 16px 0; color: #71808d; font-size: 10px; line-height: 1.5; }
+.payment-print-actions { display: block; margin-left: auto; }
+
+@media (max-width: 900px) {
+  .payments-loan-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 980px) {
   .payments-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .payments-loan-picker { grid-column: 1 / -1; }
@@ -107,4 +145,13 @@
   .payments-mode-grid { grid-template-columns: 1fr; }
   .payments-mode { justify-content: flex-start; padding-left: 14px; }
   .payments-amount-options { display: grid; gap: 10px; }
+}
+
+@media print {
+  @page { margin: 14mm; }
+  body * { visibility: hidden !important; }
+  .payment-print-overlay, .payment-print-overlay * { visibility: visible !important; }
+  .payment-print-overlay { position: absolute; inset: 0; display: block; overflow: visible; padding: 0; background: white; }
+  .payment-print-receipt { width: 100%; max-width: none; padding: 0; border-radius: 0; box-shadow: none; }
+  .payment-print-actions { display: none !important; }
 }
