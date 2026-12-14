@@ -290,7 +290,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
           <div className="payments-section-title"><div><span className="payments-step">00</span><h4>Préstamos registrados</h4></div><small>{me.agency}</small></div>
           <div className="payments-loan-filters">
             <label className="payments-field"><span>Nombre o razón social</span><input value={nameFilter} onChange={event => setNameFilter(event.target.value)} placeholder="Buscar cliente o empresa" /></label>
-            <label className="payments-field"><span>DNI o RUC</span><input value={documentFilter} onChange={event => setDocumentFilter(event.target.value)} inputMode="numeric" placeholder="Buscar por documento" /></label>
+            <label className="payments-field"><span>DNI o RUC</span><input value={documentFilter} onChange={event => { const value = event.target.value; if (/^\d{0,11}$/.test(value)) setDocumentFilter(value); }} inputMode="numeric" maxLength={11} placeholder="8 u 11 dígitos" /></label>
             <label className="payments-field"><span>Tipo de documento</span><select value={documentTypeFilter} onChange={event => setDocumentTypeFilter(event.target.value)}><option value="TODOS">Todos</option><option value="DNI">DNI</option><option value="RUC10">RUC 10</option><option value="RUC20">RUC 20</option></select></label>
             <button type="button" className="payments-button secondary" onClick={clearLoanFilters}>Limpiar filtros</button>
           </div>
@@ -360,7 +360,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
           <article className="payment-print-receipt">
             <header><strong>PRÉSTAMO CASTILLO</strong><span>{receiptInfo.loan.agency}</span></header>
             <p className="payment-print-kicker">COBRANZAS</p><h1>Constancia interna de pago</h1>
-            <div className="payment-print-notice">Documento interno de control. No es un comprobante de pago electrónico emitido o validado por SUNAT.</div>
+            
             <dl>
               <div><dt>N.° de constancia</dt><dd>CP-{String(receiptInfo.payment.id).padStart(8, '0')}</dd></div>
               <div><dt>Fecha de pago</dt><dd>{dateLabel(receiptInfo.payment.paidAt)}</dd></div>
