@@ -30,6 +30,12 @@ class MercadoPagoOrderConflictException extends RuntimeException {
     }
 }
 
+class MercadoPagoCheckoutException extends IllegalStateException {
+    MercadoPagoCheckoutException(String message) {
+        super(message);
+    }
+}
+
 @Service
 class MercadoPagoService {
     private static final Logger log = LoggerFactory.getLogger(MercadoPagoService.class);
@@ -63,6 +69,7 @@ class MercadoPagoService {
             String payerEmail,
             AppUser actor
     ) {
+        mercadoPagoClient.requireAccessToken();
         String normalizedPayerEmail = payerEmail == null ? "" : payerEmail.trim();
         PreparedOrder prepared = transactions.<PreparedOrder>execute(
                 status -> prepareOrder(installmentId, requestedAmount, normalizedPayerEmail, actor)
@@ -100,10 +107,26 @@ class MercadoPagoService {
         } catch (RestClientResponseException e) {
             String requestId = e.getResponseHeaders() != null
                     ? e.getResponseHeaders().getFirst("x-request-id") : null;
-            log.warn("Mercado Pago rechazó la creación de la orden: http_status={}, request_id={}",
-                    e.getStatusCode().value(), requestId);
-            throw new IllegalStateException(
-                    "No se pudo confirmar la respuesta de Mercado Pago. Reintenta la operación.", e
+            int providerStatus = e.getStatusCode().value();
+            String errorCode = mercadoPagoClient.checkoutErrorCode(e);
+            log.warn("Mercado Pago rechazó la creación de la orden: http_status={}, code={}, request_id={}",
+                    providerStatus, errorCode, requestId);
+            if (providerStatus == 401 || providerStatus == 403) {
+                throw new MercadoPagoCheckoutException(
+                        "Mercado Pago rechazó las credenciales del servicio. Contacta al administrador."
+                );
+            }
+            if (providerStatus == 400 && !"unknown".equals(errorCode)
+                    && !"invalid_credentials".equals(errorCode)) {
+                markRejectedCheckout(prepared.orderId());
+                String message = "invalid_email_for_sandbox".equals(errorCode)
+                        ? "El entorno de prueba de Mercado Pago requiere el correo de un comprador de prueba."
+                        : "Mercado Pago rechazó los datos de la orden (" + errorCode + ").";
+                throw new MercadoPagoCheckoutException(message);
+            }
+            throw new MercadoPagoCheckoutException(
+                    "Mercado Pago no pudo generar el enlace (HTTP " + providerStatus
+                            + "). Reintenta para recuperar la misma orden."
             );
         } catch (RestClientException e) {
             log.warn("No se pudo conectar con Mercado Pago para crear la orden: {}", e.getClass().getSimpleName());
@@ -121,6 +144,15 @@ class MercadoPagoService {
             );
         }
         return saved;
+    }
+
+    private void markRejectedCheckout(Long orderId) {
+        transactions.executeWithoutResult(status -> orders.findByIdForUpdate(orderId)
+                .filter(order -> "CREATING".equals(order.status) && order.mercadoPagoOrderId == null)
+                .ifPresent(order -> {
+                    order.status = "FAILED";
+                    orders.save(order);
+                }));
     }
 
     private PreparedOrder prepareOrder(
