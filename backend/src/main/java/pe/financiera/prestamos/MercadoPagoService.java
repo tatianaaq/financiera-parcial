@@ -1,6 +1,10 @@
 package pe.financiera.prestamos;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.List;
+import java.util.UUID;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.access.AccessDeniedException;
@@ -10,10 +14,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.List;
-import java.util.UUID;
+import com.fasterxml.jackson.databind.JsonNode;
 
 record MercadoPagoCheckoutResponse(
         Long orderId,
@@ -379,57 +380,144 @@ class MercadoPagoService {
         );
     }
 
-    public void processWebhookEvent(JsonNode payload) {
-        if (payload == null) {
-            return;
-        }
-        String resourceId = payload.path("data").path("id").asText("");
-        if (resourceId.isBlank()) {
-            resourceId = payload.path("id").asText("");
-        }
-        if (resourceId.isBlank()) {
-            return;
-        }
+    
+public void processWebhookEvent(JsonNode payload) {
+    if (payload == null) {
+        return;
+    }
 
-        JsonNode remoteOrder = mercadoPagoClient.getOrder(resourceId);
-        String externalRef = remoteOrder.path("external_reference").asText("");
-        String mpStatus = remoteOrder.path("status").asText("").toLowerCase();
+    if (!"order".equalsIgnoreCase(payload.path("type").asText())) {
+        return;
+    }
 
-        if (resourceId.isBlank() || externalRef.isBlank() || mpStatus.isBlank()
-                || !remoteOrder.hasNonNull("total_amount")) {
-            throw new IllegalStateException("Mercado Pago devolvió una orden incompleta; no se registró el pago.");
-        }
+    String resourceId = payload.path("data").path("id").asText("");
 
-        MercadoPagoOrder order = findOrder(resourceId, externalRef);
-        if (!externalRef.equals(order.externalReference)
-                || (order.mercadoPagoOrderId != null && !order.mercadoPagoOrderId.equals(resourceId))) {
-            throw new IllegalStateException("La referencia de la orden remota no coincide con la orden local.");
-        }
+    if (resourceId.isBlank()) {
+        throw new IllegalArgumentException(
+                "La notificación no contiene una orden válida."
+        );
+    }
 
-        BigDecimal expectedAmount = order.amount.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal remoteAmount = new BigDecimal(remoteOrder.path("total_amount").asText())
-                .setScale(2, RoundingMode.HALF_UP);
+    JsonNode remoteOrder = mercadoPagoClient.getOrder(resourceId);
 
-        if (remoteAmount.compareTo(expectedAmount) != 0) {
+    String externalRef = remoteOrder.path("external_reference").asText("");
+    String remoteId = remoteOrder.path("id").asText("");
+    String mpStatus = remoteOrder.path("status").asText("");
+    String statusDetail = remoteOrder.path("status_detail").asText("");
+    String currency = remoteOrder.path("currency_id").asText("");
+
+    if (!resourceId.equals(remoteId) || externalRef.isBlank()) {
+        throw new IllegalStateException(
+                "No se pudo verificar la identidad de la orden."
+        );
+    }
+
+    MercadoPagoOrder initial = orders
+            .findByExternalReference(externalRef)
+            .orElseThrow(() -> new IllegalArgumentException(
+                    "No se encontró la orden local."
+            ));
+
+    Long localOrderId = initial.id;
+    Long installmentId = initial.installment.id;
+
+    transactions.executeWithoutResult(transaction -> {
+
+        installments.findByIdForUpdate(installmentId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Cuota no encontrada."
+                ));
+
+        MercadoPagoOrder order = orders.findByIdForUpdate(localOrderId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Orden local no encontrada."
+                ));
+
+        if (order.mercadoPagoOrderId != null
+                && !resourceId.equals(order.mercadoPagoOrderId)) {
             throw new IllegalStateException(
-                    "El importe reportado por Mercado Pago (" + remoteAmount
-                            + ") no coincide con la orden (" + expectedAmount + ")"
+                    "El identificador remoto no coincide."
             );
         }
 
-        if ("approved".equals(mpStatus) || "paid".equals(mpStatus) || "processed".equals(mpStatus)) {
-            String operationRef = remoteOrder.path("id").asText(resourceId);
-            paymentService.processApprovedMercadoPagoOrder(order, remoteAmount, operationRef);
-            order.status = "PAID";
-            orders.save(order);
-        } else if ("rejected".equals(mpStatus) || "failed".equals(mpStatus)) {
-            order.status = "FAILED";
-            orders.save(order);
-        } else if ("cancelled".equals(mpStatus) || "canceled".equals(mpStatus) || "expired".equals(mpStatus)) {
-            order.status = "CANCELED";
-            orders.save(order);
+        if (!order.currency.equals(currency)) {
+            throw new IllegalStateException(
+                    "La moneda de la operación no coincide."
+            );
         }
-    }
+
+        BigDecimal remoteAmount;
+
+        try {
+            remoteAmount = new BigDecimal(
+                    remoteOrder.path("total_amount").asText()
+            );
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(
+                    "Importe remoto inválido.", e
+            );
+        }
+
+        if (remoteAmount.compareTo(order.amount) != 0) {
+            throw new IllegalStateException(
+                    "El importe no coincide con la orden local."
+            );
+        }
+
+        // Evitar el registro duplicado de un pago.
+        if (order.payment != null) {
+            if ("refunded".equals(mpStatus)
+                    || "partially_refunded".equals(statusDetail)) {
+                log.warn("Orden {} requiere revisar un reembolso.", resourceId);
+            }
+            return;
+        }
+
+        order.mercadoPagoOrderId = resourceId;
+
+        if ("processed".equals(mpStatus)
+                && "accredited".equals(statusDetail)) {
+
+            BigDecimal paidAmount;
+
+            try {
+                paidAmount = new BigDecimal(
+                        remoteOrder.path("total_paid_amount").asText()
+                );
+            } catch (NumberFormatException e) {
+                throw new IllegalStateException(
+                        "Importe acreditado inválido.", e
+                );
+            }
+
+            if (paidAmount.compareTo(order.amount) != 0) {
+                throw new IllegalStateException(
+                        "El importe acreditado no coincide."
+                );
+            }
+
+            paymentService.processApprovedMercadoPagoOrder(
+                    order,
+                    paidAmount,
+                    resourceId
+            );
+
+        } else if ("failed".equals(mpStatus)) {
+            order.status = "FAILED";
+
+        } else if ("canceled".equals(mpStatus)) {
+            order.status = "CANCELED";
+
+        } else if ("expired".equals(mpStatus)) {
+            order.status = "EXPIRED";
+
+        } else if ("processing".equals(mpStatus)) {
+            order.status = "PROCESSING";
+        }
+
+        orders.save(order);
+    });
+}
 
     private MercadoPagoOrder findOrder(String mpOrderId, String externalRef) {
         return orders.findAll().stream()
