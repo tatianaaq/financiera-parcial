@@ -71,21 +71,45 @@ class MercadoPagoController {
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
 
-    @PostMapping("/webhook")
-    public ResponseEntity<Void> receiveWebhook(
-            @RequestHeader(value = "x-signature", required = false) String xSignature,
-            @RequestHeader(value = "x-request-id", required = false) String xRequestId,
-            @RequestParam(value = "data.id", required = false) String queryDataId,
-            @RequestBody JsonNode payload
-    ) {
-        String bodyDataId = payload.path("data").path("id").asText(queryDataId != null ? queryDataId : "");
-        if (!mercadoPagoClient.isValidWebhookSignature(xSignature, xRequestId, bodyDataId)) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+    
+@PostMapping("/webhook")
+public ResponseEntity<Void> receiveWebhook(
+        @RequestHeader(value = "x-signature", required = false)
+        String xSignature,
 
-        mercadoPagoService.processWebhookEvent(payload);
-        return ResponseEntity.ok().build();
+        @RequestHeader(value = "x-request-id", required = false)
+        String xRequestId,
+
+        @RequestParam(value = "data.id", required = false)
+        String queryDataId,
+
+        @RequestBody JsonNode payload
+) {
+    // Validar el identificador recibido en la URL.
+    if (queryDataId == null || queryDataId.isBlank()) {
+        return ResponseEntity.badRequest().build();
     }
+
+    // Verificar la autenticidad de la notificación.
+    if (!mercadoPagoClient.isValidWebhookSignature(
+            xSignature, xRequestId, queryDataId)) {
+        return ResponseEntity.status(
+                HttpStatus.UNAUTHORIZED
+        ).build();
+    }
+
+    // Comprobar que ambos identificadores coincidan.
+    String bodyDataId = payload.path("data").path("id").asText("");
+
+    if (!queryDataId.equals(bodyDataId)) {
+        return ResponseEntity.badRequest().build();
+    }
+
+    // Procesar la notificación verificada.
+    mercadoPagoService.processWebhookEvent(payload);
+
+    return ResponseEntity.ok().build();
+}
 
     @ExceptionHandler(IllegalArgumentException.class)
     ResponseEntity<ApiErrorResponse> badRequest(IllegalArgumentException e) {
