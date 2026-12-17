@@ -110,24 +110,6 @@ function formatDate(value?: string): string {
         : value;
 }
 
-function statusName(status: string): string {
-    switch (status) {
-        case 'AL_DIA':
-            return 'Al día';
-        case 'SIN_CREDITOS':
-            return 'Sin créditos';
-        case 'VINCULADO':
-            return 'Vinculado';
-        case 'INACTIVO':
-            return 'Inactivo';
-        case 'JUDICIAL':
-            return 'Judicial';
-        case 'MOROSO':
-            return 'Moroso';
-        default:
-            return status.replaceAll('_', ' ');
-    }
-}
 
 function escapeHtml(value: unknown): string {
     return String(value ?? '')
@@ -506,7 +488,7 @@ export function Clientes({
 
             const [clientData, loanData, judicialData] = await Promise.all([
                 api<Client[]>(`/clients${agencyQuery}`),
-                api<Loan[]>(`/loans${agencyQuery}`),
+                api<Loan[]>(`/loans?portfolioFilter=ALL${agencyQuery ? "&" + agencyQuery.slice(1) : ""}`),
                 api<Loan[]>(`/loans?portfolioFilter=JUDICIAL${agencyQuery ? '&' + agencyQuery.slice(1) : ''}`)
             ]);
 
@@ -621,6 +603,10 @@ export function Clientes({
         );
     }
 
+    const activeDocuments = new Set(loans
+        .filter(loan => Number(loan.pendingInstallmentCount ?? 0) > 0
+            && !['PAGADO', 'PAGADA', 'FINALIZADO', 'CANCELADO', 'CERRADO'].includes(loan.status))
+        .map(getLoanDocument));
     const judicialDaysByDocument = new Map<string, number>();
     for (const loan of loans) {
         if (loan.status !== 'JUDICIAL') continue;
@@ -643,13 +629,7 @@ export function Clientes({
                 phone: client.phone ?? '',
                 judicialDays: judicialDaysByDocument.get(client.dni),
                 credits,
-                status: !client.active
-                    ? 'INACTIVO'
-                    : judicialDaysByDocument.has(client.dni)
-                        ? 'JUDICIAL'
-                    : credits > 0
-                        ? 'AL_DIA'
-                        : 'SIN_CREDITOS',
+                status: activeDocuments.has(client.dni) ? 'ACTIVO' : 'INACTIVO',
                 agency: client.agency ?? me.agency,
                 client
             };
@@ -674,7 +654,7 @@ export function Clientes({
                 judicialDays: judicialDaysByDocument.get(link.documentNumber),
                 credits:
                     documentCounts.get(link.documentNumber) ?? 0,
-                status: judicialDaysByDocument.has(link.documentNumber) ? 'JUDICIAL' : 'VINCULADO',
+                status: activeDocuments.has(link.documentNumber) ? 'ACTIVO' : 'INACTIVO',
                 agency:
                     clients.find(
                         client => client.id === link.clientId
@@ -1310,21 +1290,9 @@ export function Clientes({
 
                                         <td>
                         <span
-                            className={`clientes-estado ${
-                                item.status === 'JUDICIAL'
-                                    ? 'judicial'
-                                    : item.status === 'MOROSO'
-                                    ? 'moroso'
-                                    : item.status === 'INACTIVO'
-                                        ? 'inactivo'
-                                        : item.status === 'SIN_CREDITOS'
-                                            ? 'sin-creditos'
-                                            : item.status === 'VINCULADO'
-                                                ? 'vinculado'
-                                                : 'al-dia'
-                            }`}
+                            className={`clientes-estado ${item.status === 'ACTIVO' ? 'al-dia' : 'inactivo'}`}
                         >
-                          {statusName(item.status)}{item.status === 'JUDICIAL' && item.judicialDays ? ` · ${item.judicialDays} días` : ''}
+                          {item.status === 'ACTIVO' ? 'Activo' : 'Inactivo'}
                         </span>
                                         </td>
 

@@ -249,8 +249,7 @@ public class PaymentService {
                 .orElseThrow(() -> new IllegalArgumentException("Préstamo no encontrado: " + loanId));
         String actorRole = actor.role == null ? "" : actor.role.trim().toUpperCase(Locale.ROOT).replaceFirst("^ROLE_", "");
         if (!"ADMIN".equals(actorRole) && (!"ADVISOR".equals(actorRole)
-                || actor.agency == null || loan.agency == null
-                || !actor.agency.id.equals(loan.agency.id))) {
+                || actor.agency == null || !actor.agency.enabled || loan.agency == null)) {
             throw new AccessDeniedException("No tienes acceso al historial de pagos de este préstamo.");
         }
         List<Payment> payments = paymentRepository.findByLoanIdOrderByPaidAtDesc(loanId);
@@ -300,10 +299,9 @@ public class PaymentService {
         if (Set.of("JUDICIAL", "FINALIZADO", "PAGADO", "PAGADA", "CANCELADO", "CERRADO").contains(loanStatus)) {
             throw new IllegalArgumentException("El préstamo no admite nuevos pagos por su estado actual.");
         }
-        Long userAgencyId = user.agency != null ? user.agency.id : null;
         Long loanAgencyId = loan.agency != null ? loan.agency.id : null;
-        if (loanAgencyId == null || !userAgencyId.equals(loanAgencyId)) {
-            throw new AccessDeniedException("El préstamo no pertenece a la sucursal del asesor");
+        if (loanAgencyId == null || loan.agency == null || !loan.agency.enabled) {
+            throw new AccessDeniedException("La sede del préstamo no está habilitada.");
         }
     }
 

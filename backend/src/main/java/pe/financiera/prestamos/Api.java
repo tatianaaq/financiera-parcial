@@ -165,8 +165,8 @@ class Api {
          Authentication a) {
   AppUser user=actor(a);
   boolean searching=!name.isBlank()||!document.isBlank();
-  if(!admin(user)&&agencyId!=null&&(user.agency==null||!agencyId.equals(user.agency.id)))
-   throw new org.springframework.security.access.AccessDeniedException("No puedes consultar otra agencia");
+  if(!admin(user) && agencyId!=null && !(advisor(user) && user.enabled && user.agency!=null && user.agency.enabled))
+   throw new org.springframework.security.access.AccessDeniedException("Se requiere un asesor habilitado para consultar sedes.");
   if(!admin(user)&&user.agency==null)
    throw new org.springframework.security.access.AccessDeniedException("La cuenta no tiene una sede asignada.");
 
@@ -175,12 +175,12 @@ class Api {
    // La búsqueda explícita puede localizar préstamos de otras sedes; sin búsqueda,
    // el asesor recibe exclusivamente la cartera visible de su propia sucursal.
    result=loans.searchAcrossAgencies(name.trim(),document.trim());
-   if(admin(user)&&agencyId!=null) result=result.stream()
+   if(agencyId!=null) result=result.stream()
            .filter(l->l.agency!=null&&agencyId.equals(l.agency.id)).toList();
   } else if(admin(user)) {
    result=agencyId==null?loans.findAllByOrderByIdDesc():loans.findByAgency_IdOrderByIdDesc(agencyId);
   } else {
-   result=loans.findByAgency_IdOrderByIdDesc(user.agency.id);
+   result=loans.findByAgency_IdOrderByIdDesc(agencyId != null ? agencyId : user.agency.id);
   }
 
   List<Map<String,Object>> views=result.stream().map(this::loanView).toList();
@@ -361,7 +361,8 @@ class Api {
           "cashPayoff", CashPaymentRounding.downToTenCents(row.outstandingOn(today).max(ZERO))))
       .toList();
  }
- Loan visibleLoan(Long id,AppUser user){Loan l=loans.findById(id).orElseThrow(()->new IllegalArgumentException("Préstamo no encontrado"));if(!admin(user)&&!l.agency.id.equals(user.agency.id))throw new org.springframework.security.access.AccessDeniedException("Este préstamo pertenece a otra sede");return l;}
+ Loan visibleLoan(Long id,AppUser user){Loan l=loans.findById(id).orElseThrow(()->new IllegalArgumentException("Préstamo no encontrado"));if(!admin(user) && !(advisor(user) && user.enabled && user.agency!=null && user.agency.enabled))throw new org.springframework.security.access.AccessDeniedException("Se requiere un asesor habilitado.");return l;}
+ @GetMapping("/agencies") List<AgencyView> collectionAgencies(Authentication auth){AppUser user=actor(auth);if(!admin(user) && !(advisor(user) && user.enabled && user.agency!=null && user.agency.enabled))throw new org.springframework.security.access.AccessDeniedException("Se requiere un asesor habilitado.");return agencies.findAll().stream().filter(a->a.enabled).map(a->new AgencyView(a.id,a.name,a.enabled)).toList();}
  @GetMapping("/admin/agencies") List<AgencyView> agencies(){return agencies.findAll().stream().map(a->new AgencyView(a.id,a.name,a.enabled)).toList();}
  @GetMapping("/admin/users") List<Map<String,Object>> userList(){return users.findAll().stream().map(this::profile).toList();}
  @PostMapping("/admin/users") ResponseEntity<Map<String,String>> createUserDisabled(){throw new org.springframework.security.access.AccessDeniedException("La creación de cuentas está deshabilitada; se conservan las cuentas asignadas al proyecto.");}

@@ -421,10 +421,11 @@ export function Prestamos({
 
     try {
       const params = new URLSearchParams();
-      if (isAdmin && agencyId) params.set('agencyId', agencyId);
+      if (agencyId) params.set('agencyId', agencyId);
       if (nameQuery.trim()) params.set('name', nameQuery.trim());
       if (documentQuery.trim()) params.set('document', documentQuery.trim());
       if (loanListFilter !== 'DEFAULT') params.set('portfolioFilter', loanListFilter);
+      else if (agencyId && !isAdmin) params.set('portfolioFilter', 'ALL');
       const query = params.toString();
       const records = await api<Loan[]>(`/loans${query ? `?${query}` : ''}`);
       setLoans(records);
@@ -464,9 +465,7 @@ export function Prestamos({
 
   // Agencias disponibles para el administrador
   useEffect(() => {
-    if (!isAdmin) return;
-
-    api<Agency[]>('/admin/agencies')
+    api<Agency[]>(isAdmin ? '/admin/agencies' : '/agencies')
         .then(setAgencies)
         .catch(error =>
             notify(
@@ -882,10 +881,6 @@ export function Prestamos({
       next: 'detail' | 'schedule'
   ) {
     if (loanLoading) return;
-    if (!isAdmin && loan.agencyId != null && Number(loan.agencyId) !== Number(me.agencyId)) {
-      notify('Este préstamo pertenece a otra sede. Solo puedes consultar sus datos básicos desde la búsqueda.', true);
-      return;
-    }
 
     setLoanLoading(true);
 
@@ -948,6 +943,7 @@ export function Prestamos({
 
     try {
       const params = new URLSearchParams();
+      if (agencyId) { params.set('agencyId', agencyId); params.set('portfolioFilter', 'ALL'); }
       if (nameQuery.trim()) params.set('name', nameQuery.trim());
       if (documentQuery.trim()) params.set('document', documentQuery.trim());
       const query = params.toString();
@@ -1435,9 +1431,8 @@ export function Prestamos({
               </select>
             </label>
 
-            {isAdmin && (
                 <label className="prestamos-field">
-                  Agencia
+                  Sedes
 
                   <select
                       value={agencyId}
@@ -1446,10 +1441,10 @@ export function Prestamos({
                       }
                   >
                     <option value="">
-                      Todas las agencias
+                      {isAdmin ? 'Todas las sedes' : 'Mi sede'}
                     </option>
 
-                    {agencies.map(agency => (
+                    {agencies.filter(agency => isAdmin || Number(agency.id) !== Number(me.agencyId)).map(agency => (
                         <option
                             key={agency.id}
                             value={agency.id}
@@ -1459,7 +1454,6 @@ export function Prestamos({
                     ))}
                   </select>
                 </label>
-            )}
 
             <div className="prestamos-filter-action">
               <button
@@ -1562,11 +1556,6 @@ export function Prestamos({
                           </td>
 
                           <td>
-                            {(!isAdmin && loan.agencyId != null && Number(loan.agencyId) !== Number(me.agencyId)) ? (
-                                <button type="button" className="prestamos-cronograma-btn" disabled title="Pertenece a otra sede">
-                                  Otra sede
-                                </button>
-                            ) : (
                                 <button
                                     type="button"
                                     className="prestamos-cronograma-btn"
@@ -1575,7 +1564,6 @@ export function Prestamos({
                                 >
                                   Cronograma
                                 </button>
-                            )}
                           </td>
                         </tr>
                     );

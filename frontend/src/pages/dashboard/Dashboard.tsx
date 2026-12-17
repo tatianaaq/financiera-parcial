@@ -183,8 +183,6 @@ export function Dashboard({
                 <th>N.° Préstamo</th>
                 <th>Cliente</th>
                 <th>Capital</th>
-                <th>Cuotas</th>
-                <th>Estado</th>
                 <th>Fecha</th>
               </tr>
               </thead>
@@ -192,7 +190,7 @@ export function Dashboard({
               <tbody>
               {loading ? (
                   <tr>
-                    <td colSpan={6} className="resumen-empty">
+                    <td colSpan={4} className="resumen-empty">
                       Cargando préstamos…
                     </td>
                   </tr>
@@ -208,28 +206,12 @@ export function Dashboard({
                         </td>
 
                         <td>{money(loan.principal)}</td>
-                        <td>{loan.installments}</td>
-
-                        <td>
-                          <span
-                              className={`resumen-status ${
-                                  loan.status === 'FINALIZADO' ||
-                                  loan.status === 'PAGADO' ||
-                                  loan.status === 'PAGADA'
-                                      ? 'finished'
-                                      : 'active'
-                              }`}
-                          >
-                            {loan.status}
-                          </span>
-                        </td>
-
                         <td>{dateLabel(loan.disbursedAt)}</td>
                       </tr>
                   ))
               ) : (
                   <tr>
-                    <td colSpan={6} className="resumen-empty">
+                    <td colSpan={4} className="resumen-empty">
                       Todavía no hay préstamos registrados en {agencyName}.
                     </td>
                   </tr>

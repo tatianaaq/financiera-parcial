@@ -293,10 +293,8 @@ class MercadoPagoService {
         if (!isLoanPayable(LoanCollectionStatus.forLoan(loan, installments.findByLoanIdOrderByNumber(loan.id), LoanCalendar.todayInLima()))) {
             throw new IllegalArgumentException("El préstamo no admite nuevos pagos por su estado actual.");
         }
-        if (loan.agency == null || !loan.agency.id.equals(actor.agency.id)) {
-            throw new AccessDeniedException(
-                    "No puedes generar pagos para préstamos de otra sucursal."
-            );
+        if (loan.agency == null || !loan.agency.enabled) {
+            throw new AccessDeniedException("La sede del préstamo no está habilitada.");
         }
 
         // El QR tampoco puede generarse para una cuota adelantada.
@@ -515,8 +513,7 @@ class MercadoPagoService {
         OrderStatusSnapshot snapshot = transactions.execute(status -> {
             MercadoPagoOrder order = orders.findByIdForUpdate(orderId)
                     .orElseThrow(() -> new IllegalArgumentException("Orden de Mercado Pago no encontrada."));
-            if (order.loan == null || order.loan.agency == null
-                    || !order.loan.agency.id.equals(actor.agency.id)) {
+            if (order.loan == null || order.loan.agency == null) {
                 throw new AccessDeniedException("No puedes consultar pagos de otra sucursal.");
             }
             return new OrderStatusSnapshot(
@@ -581,8 +578,7 @@ class MercadoPagoService {
             transactions.executeWithoutResult(status -> {
                 MercadoPagoOrder order = orders.findByIdForUpdate(orderId)
                         .orElseThrow(() -> new IllegalArgumentException("Orden de Mercado Pago no encontrada."));
-                if (order.loan == null || order.loan.agency == null
-                        || !order.loan.agency.id.equals(actor.agency.id)) {
+                if (order.loan == null || order.loan.agency == null) {
                     throw new AccessDeniedException("No puedes registrar pagos de otra sucursal.");
                 }
                 paymentService.processApprovedMercadoPagoOrder(order, remoteAmount, operationRef);

@@ -256,10 +256,15 @@ class FinancieraSmokeTest {
                 "A client registered in Trujillo must not appear in Chimbote's directory.");
         assertEquals(HttpStatus.FORBIDDEN, chimbote.getForEntity(url("/api/clients/" + clientId), Map.class).getStatusCode(),
                 "An advisor must not retrieve another branch's client by direct ID.");
-        assertEquals(HttpStatus.FORBIDDEN, chimbote.getForEntity(url("/api/loans/" + loanId + "/schedule"), Map.class).getStatusCode(),
-                "An advisor must not retrieve another branch's loan schedule by direct ID.");
-        assertEquals(HttpStatus.FORBIDDEN, chimbote.getForEntity(url("/api/loans?agencyId=" + trujilloAgencyId), Map.class).getStatusCode(),
-                "An advisor must not query another branch using the agency filter.");
+        List<?> crossAgencySchedule = chimbote.getForObject(url("/api/loans/" + loanId + "/schedule"), List.class);
+        assertNotNull(crossAgencySchedule);
+        assertEquals(6, crossAgencySchedule.size(), "An advisor can view another branch's loan schedule.");
+        List<Map> crossAgencyLoans = chimbote.getForObject(url("/api/loans?portfolioFilter=ALL&agencyId=" + trujilloAgencyId), List.class);
+        assertNotNull(crossAgencyLoans);
+        assertTrue(crossAgencyLoans.stream().anyMatch(l -> ((Number)l.get("id")).longValue() == loanId),
+                "The explicit agency filter must return the selected branch's loans.");
+        assertEquals(HttpStatus.OK, chimbote.getForEntity(url("/api/loans/" + loanId + "/payments"), List.class).getStatusCode());
+        assertEquals(HttpStatus.OK, chimbote.getForEntity(url("/api/agencies"), List.class).getStatusCode());
         assertEquals(HttpStatus.OK, admin.getForEntity(url("/api/dashboard/agencies"), List.class).getStatusCode());
         List<Map> agencyMetrics = admin.getForObject(url("/api/dashboard/agencies"), List.class);
         assertEquals(5, agencyMetrics.size());
