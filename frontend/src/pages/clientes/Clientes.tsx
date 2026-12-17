@@ -45,6 +45,7 @@ type DirectoryEntry = {
     phone: string;
     credits: number;
     status: string;
+    judicialDays?: number;
     agency: string;
     client?: Client;
     link?: LinkedDocument;
@@ -620,7 +621,12 @@ export function Clientes({
         );
     }
 
-    const judicialDocuments = new Set(loans.filter(loan => loan.status === 'JUDICIAL').map(getLoanDocument));
+    const judicialDaysByDocument = new Map<string, number>();
+    for (const loan of loans) {
+        if (loan.status !== 'JUDICIAL') continue;
+        const document = getLoanDocument(loan);
+        judicialDaysByDocument.set(document, Math.max(judicialDaysByDocument.get(document) ?? 0, loan.maxOverdueDays ?? 0));
+    }
 
     // PERSONAS Y RUC VINCULADOS
     const entries: DirectoryEntry[] = [
@@ -635,10 +641,11 @@ export function Clientes({
                 name:
                     `${client.names} ${client.surnames}`,
                 phone: client.phone ?? '',
+                judicialDays: judicialDaysByDocument.get(client.dni),
                 credits,
                 status: !client.active
                     ? 'INACTIVO'
-                    : judicialDocuments.has(client.dni)
+                    : judicialDaysByDocument.has(client.dni)
                         ? 'JUDICIAL'
                     : credits > 0
                         ? 'AL_DIA'
@@ -664,9 +671,10 @@ export function Clientes({
                 document: link.documentNumber,
                 name: link.borrowerName,
                 phone: '',
+                judicialDays: judicialDaysByDocument.get(link.documentNumber),
                 credits:
                     documentCounts.get(link.documentNumber) ?? 0,
-                status: judicialDocuments.has(link.documentNumber) ? 'JUDICIAL' : 'VINCULADO',
+                status: judicialDaysByDocument.has(link.documentNumber) ? 'JUDICIAL' : 'VINCULADO',
                 agency:
                     clients.find(
                         client => client.id === link.clientId
@@ -1316,7 +1324,7 @@ export function Clientes({
                                                 : 'al-dia'
                             }`}
                         >
-                          {statusName(item.status)}
+                          {statusName(item.status)}{item.status === 'JUDICIAL' && item.judicialDays ? ` · ${item.judicialDays} días` : ''}
                         </span>
                                         </td>
 
@@ -1504,7 +1512,7 @@ export function Clientes({
                                           : loan.status === 'JUDICIAL' ? 'judicial' : 'finalizado'
                                   }`}
                               >
-                                {loan.status === 'JUDICIAL' ? 'Judicial' : loan.status}
+                                {loan.status === 'JUDICIAL' ? `Judicial · ${loan.maxOverdueDays ?? 0} días` : loan.status}
                               </span>
                                                     </td>
 
@@ -1629,7 +1637,7 @@ export function Clientes({
                                                 : schedule.loan.status === 'JUDICIAL' ? 'judicial' : 'finalizado'
                                         }`}
                                     >
-                    {schedule.loan.status === 'JUDICIAL' ? 'Judicial' : schedule.loan.status}
+                    {schedule.loan.status === 'JUDICIAL' ? `Judicial · ${schedule.loan.maxOverdueDays ?? 0} días` : schedule.loan.status}
                   </span>
                                 </div>
 
@@ -1721,7 +1729,7 @@ export function Clientes({
                                                 <td>
                             <span
                                 className={`clientes-installment-state ${
-                                    isJudicialInstallment(row)
+                                    (schedule.loan.status === 'JUDICIAL' && Number(row.outstanding) > 0) || isJudicialInstallment(row)
                                         ? 'judicial'
                                         : row.status === 'PAGADA'
                                         ? 'pagada'
@@ -1730,7 +1738,7 @@ export function Clientes({
                                             : 'pendiente'
                                 }`}
                             >
-                              {isJudicialInstallment(row) ? 'Judicial' : row.status}
+                              {((schedule.loan.status === 'JUDICIAL' && Number(row.outstanding) > 0) || isJudicialInstallment(row)) ? 'Judicial' : row.status}
                             </span>
                                                 </td>
                                             </tr>

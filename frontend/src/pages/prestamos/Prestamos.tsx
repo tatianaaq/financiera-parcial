@@ -168,11 +168,11 @@ function installmentBaseOutstandingValue(row: Installment): number {
   return Math.max(0, Number(row.outstanding ?? 0) - installmentLateFeeValue(row));
 }
 
-function installmentColorClass(row: Installment): string {
+function installmentColorClass(row: Installment, judicial = false): string {
   // El pago tiene prioridad: una cuota cancelada siempre es negra.
   if (row.status === 'PAGADA' || Number(row.outstanding) <= 0) return 'pagada';
 
-  if (isJudicialInstallment(row)) return 'judicial';
+  if (judicial || isJudicialInstallment(row)) return 'judicial';
   const dueDate = String(row.dueDate || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 'sin-alerta';
 
@@ -246,8 +246,8 @@ function installmentStatusText(status: string): string {
   return status;
 }
 
-function installmentDisplayText(row: Installment): string {
-  const color = installmentColorClass(row);
+function installmentDisplayText(row: Installment, judicial = false): string {
+  const color = installmentColorClass(row, judicial);
   if (color === 'vence-hoy') return 'Vence hoy';
   if (color === 'vence-semana') return 'Vence esta semana';
   if (color === 'judicial') return 'Judicial';
@@ -259,10 +259,12 @@ function installmentDisplayText(row: Installment): string {
 function ScheduleTable({
                          rows,
                          canPay,
+                         judicial,
                          onPay
                        }: {
   rows: Installment[];
   canPay: boolean;
+  judicial: boolean;
   onPay: (row: Installment) => void;
 }) {
   return (
@@ -286,7 +288,7 @@ function ScheduleTable({
 
           <tbody>
           {rows.map(row => (
-              <tr key={row.id} className={`prestamos-cuota-fila ${installmentColorClass(row)}`}>
+              <tr key={row.id} className={`prestamos-cuota-fila ${installmentColorClass(row, judicial)}`}>
                 <td>{row.number}</td>
                 <td>{formatDate(row.dueDate)}</td>
                 <td>
@@ -303,9 +305,9 @@ function ScheduleTable({
                 <td><strong>{money(row.outstanding)}</strong></td>
                 <td>
                 <span
-                    className={`prestamos-cuota-estado ${installmentColorClass(row)}`}
+                    className={`prestamos-cuota-estado ${installmentColorClass(row, judicial)}`}
                 >
-                  {installmentDisplayText(row)}
+                  {installmentDisplayText(row, judicial)}
                 </span>
                 </td>
                 {canPay && (
@@ -1258,6 +1260,7 @@ export function Prestamos({
                       ? schedule
                       : schedule.slice(0, 5)
                 }
+                judicial={selectedLoan.status === 'JUDICIAL'}
                 canPay={isAdvisor && isLoanPayableStatus(selectedLoan.status)}
                 onPay={startPayment}
             />
@@ -1550,7 +1553,9 @@ export function Prestamos({
                           <td>
                             <span className={`prestamos-alerta-cuotas ${loanAlertClass(loan)}`}>
                               {loanAlertText(loan)}
-                              {loan.overdueInstallmentCount
+                              {loan.status === 'JUDICIAL'
+                                ? (loan.maxOverdueDays ? ` · ${loan.maxOverdueDays} días` : '')
+                                : loan.overdueInstallmentCount
                                 ? ` · ${loan.overdueInstallmentCount} atrasada${loan.overdueInstallmentCount === 1 ? '' : 's'}`
                                 : ''}
                             </span>

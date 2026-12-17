@@ -66,10 +66,10 @@ function todayInLimaIso() {
 
 type InstallmentVisualState = 'judicial' | 'overdue' | 'today' | 'week' | 'paid' | 'upcoming';
 
-function installmentVisualState(row: Installment): InstallmentVisualState {
+function installmentVisualState(row: Installment, judicial = false): InstallmentVisualState {
   if (row.status === 'PAGADA' || Number(row.outstanding) <= 0) return 'paid';
 
-  if (isJudicialInstallment(row)) return 'judicial';
+  if (judicial || isJudicialInstallment(row)) return 'judicial';
   const dueDate = String(row.dueDate ?? '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 'upcoming';
 
@@ -216,8 +216,9 @@ export function Pagos({
     });
   }, [loans, hasLoanSearch, nameFilter, documentFilter, documentTypeFilter]);
 
+  const judicialLoan = (loans.find(loan => String(loan.id) === selectedLoanId) ?? initialLoan)?.status === 'JUDICIAL';
   const installmentLegendItems = useMemo(() => {
-    const presentStates = new Set(installments.map(installmentVisualState));
+    const presentStates = new Set(installments.map(row => installmentVisualState(row, judicialLoan)));
     return [
       { state: 'judicial' as const, className: 'judicial', label: 'Judicial' },
       { state: 'overdue' as const, className: 'overdue', label: 'Moroso' },
@@ -226,7 +227,7 @@ export function Pagos({
       { state: 'paid' as const, className: 'paid', label: 'Pagada' },
       { state: 'upcoming' as const, className: 'upcoming', label: 'Vigente' }
     ].filter(item => presentStates.has(item.state));
-  }, [installments]);
+  }, [installments, judicialLoan]);
 
   useEffect(() => {
     let current = true;
@@ -565,7 +566,7 @@ export function Pagos({
           <div className="payments-alert-legend" aria-label="Leyenda de alertas de cuotas"><span className="overdue">Moroso</span><span className="today">Vence hoy</span><span className="week">Vence esta semana</span><span className="paid">Pagada</span></div>
           <div className="payments-table-wrap"><table className="payments-table payments-loans-table"><thead><tr><th>N.° préstamo</th><th>Cliente</th><th>Documento</th><th>Capital original</th><th>Capital pendiente</th><th>Cuotas</th><th>Estado</th><th>Alerta de cuotas</th><th>Acción</th></tr></thead>
             <tbody>{visibleLoans.length ? visibleLoans.map(loan => <tr key={loan.id} className={`payments-loan-row ${installmentAlertClass(loan)} ${String(loan.id) === selectedLoanId ? 'selected' : ''}`}>
-              <td>PR-{String(loan.id).padStart(6, '0')}</td><td>{loan.client}</td><td>{loan.documentType || 'DNI'} · {loan.borrowerDocument || loan.dni}</td><td>{money(loan.principal)}</td><td>{money(loan.outstandingPrincipal)}</td><td>{loan.installments}</td><td>{loan.status}</td><td><span className={`payments-alert-pill ${installmentAlertClass(loan)}`}>{installmentAlertLabel(loan)}</span></td><td><button type="button" className="payments-button secondary" onClick={() => chooseLoan(loan)}>{isLoanPayableStatus(loan.status) ? 'Pagar' : 'Ver'}</button></td>
+              <td>PR-{String(loan.id).padStart(6, '0')}</td><td>{loan.client}</td><td>{loan.documentType || 'DNI'} · {loan.borrowerDocument || loan.dni}</td><td>{money(loan.principal)}</td><td>{money(loan.outstandingPrincipal)}</td><td>{loan.installments}</td><td>{loan.status}</td><td><span className={`payments-alert-pill ${installmentAlertClass(loan)}`}>{installmentAlertLabel(loan)}{loan.status === 'JUDICIAL' && loan.maxOverdueDays ? ` · ${loan.maxOverdueDays} días` : ''}</span></td><td><button type="button" className="payments-button secondary" onClick={() => chooseLoan(loan)}>{isLoanPayableStatus(loan.status) ? 'Pagar' : 'Ver'}</button></td>
             </tr>) : <tr><td colSpan={9} className="payments-table-empty">No hay préstamos que coincidan con los filtros.</td></tr>}</tbody>
           </table></div>
         </section>}
@@ -584,7 +585,7 @@ export function Pagos({
               <div className="payments-loan-heading-content">
                 <div className="payments-loan-heading-main">
                   <strong>PR-{String(selectedLoan?.id ?? initialLoan?.id ?? '').padStart(6, '0')} · {selectedLoan?.client ?? initialLoan?.client ?? 'Cargando cliente…'}</strong>
-                  {selectedLoan && <span className={`payments-loan-status ${installmentAlertClass(selectedLoan)}`}>{installmentAlertLabel(selectedLoan)}</span>}
+                  {selectedLoan && <span className={`payments-loan-status ${installmentAlertClass(selectedLoan)}`}>{installmentAlertLabel(selectedLoan)}{selectedLoan.status === 'JUDICIAL' && selectedLoan.maxOverdueDays ? ` · ${selectedLoan.maxOverdueDays} días` : ''}</span>}
                 </div>
                 <small>
                   <span>♙ {selectedLoan?.documentType || initialLoan?.documentType || 'DNI'}: {selectedLoan?.borrowerDocument || selectedLoan?.dni || initialLoan?.borrowerDocument || initialLoan?.dni || '—'}</span>
@@ -597,7 +598,7 @@ export function Pagos({
                 <thead><tr><th>N.°</th><th>Vence</th><th>Estado</th><th>Cuota</th><th>Mora</th><th>Total</th></tr></thead>
                 <tbody>
                   {installments.map(row => {
-                    const visualState = installmentVisualState(row);
+                    const visualState = installmentVisualState(row, judicialLoan);
                     const lateFee = installmentLateFee(row);
                     const overdueDays = installmentOverdueDays(row);
                     return <tr key={row.id} className={`payments-installment-row ${visualState}`}>
@@ -605,7 +606,7 @@ export function Pagos({
                       <td>{dateLabel(row.dueDate)}</td>
                       <td>
                         <span className={`payments-installment-state ${visualState}`}>{installmentVisualLabel(visualState)}</span>
-                        {(visualState === 'overdue' || visualState === 'judicial') && <small className="payments-overdue-days"> · {overdueDays} días</small>}
+                        {visualState === 'overdue' && <small className="payments-overdue-days"> · {overdueDays} días</small>}
                       </td>
                       <td>{money(installmentBaseBalance(row))}</td>
                       <td>{lateFee > 0 ? money(lateFee) : '—'}</td>
