@@ -1,61 +1,73 @@
-/* Contrato formal en prosa, sin tablas ni formularios. La impresión genera tres hojas A4. */
-.contrato-texto-modal { width:min(1100px,95vw)!important; max-height:94vh!important; }
-.contrato-texto-vista { display:flex; flex-direction:column; gap:12px; }
-.contrato-texto-ayuda { color:#51677f; margin:0; font-size:.9rem; line-height:1.5; }
-.contrato-texto-preview { background:#eaf0f7; border:1px solid #dce5ef; border-radius:12px; overflow:auto; max-height:60vh; padding:22px; }
-.contrato-texto-acciones { display:flex; justify-content:flex-end; gap:12px; }
-.contrato-texto-documento { font:12.4px/1.48 Georgia,'Times New Roman',serif; color:#13233b; }
-.contrato-texto-hoja { box-sizing:border-box; display:flex; flex-direction:column; background:#fff; width:210mm; min-height:297mm; margin:0 auto 22px; padding:15mm 17mm; box-shadow:0 3px 15px #0d28532b; }
-.contrato-texto-encabezado { display:flex; align-items:center; gap:14px; border-bottom:2px solid #1c65bd; padding-bottom:11px; font:11px/1.2 Arial,sans-serif; color:#25456e; }
-.contrato-texto-marca { display:flex; align-items:center; gap:8px; margin-right:auto; }
-.contrato-texto-marca>span:last-child { display:flex; flex-direction:column; }
-.contrato-texto-marca b { font-size:13px; }
-.contrato-texto-marca small { font-size:8px; color:#617890; }
-.contrato-texto-monograma { background:#1769c6; color:white; border-radius:6px; width:35px; height:35px; display:grid; place-items:center; font:bold 12px Arial,sans-serif; }
-.contrato-texto-referencia { font-weight:600; }
-.contrato-texto-pagina { color:#75869a; }
-.contrato-texto-cuerpo { padding-top:13px; flex:1; }
-.contrato-texto-cuerpo h1 { text-align:center; font:bold 19px/1.2 Arial,sans-serif; color:#143c72; margin:8px 0 3px; letter-spacing:.015em; }
-.contrato-texto-centro { text-align:center!important; font:11px Arial,sans-serif; color:#5b6e84; margin:4px 0 20px!important; }
-.contrato-texto-cuerpo .contrato-texto-subtitulo { font:bold 11.5px Arial,sans-serif; color:#185a9e; margin:18px 0 6px; letter-spacing:.04em; }
-.contrato-texto-cuerpo p { margin:6px 0 13px; text-align:justify; orphans:3; widows:3; }
-.contrato-texto-clausula { break-inside:avoid; page-break-inside:avoid; }
-.contrato-texto-clausula h2 { font:bold 11.6px/1.3 Arial,sans-serif; color:#164f8b; margin:14px 0 6px; letter-spacing:.015em; }
-.contrato-texto-clausula p { margin:0 0 15px 0; }
-.contrato-texto-pie { border-top:1px solid #d8e3ef; margin-top:14px; padding-top:6px; display:flex; justify-content:space-between; font:9px Arial,sans-serif; color:#5c6f85; }
-.contrato-texto-conformidad { margin-top:20px!important; }
-.contrato-texto-firmas { display:grid; grid-template-columns:1fr 1fr; gap:35px; margin:21px 0 18px; }
-.contrato-texto-firmante { display:flex; align-items:center; flex-direction:column; text-align:center; gap:4px; font:10px/1.25 Arial,sans-serif; }
-.contrato-texto-firmante strong { font-size:10px; }
-.contrato-texto-firmante small { font-size:9px; }
-.contrato-texto-area-firma { height:58px; width:100%; display:flex; justify-content:flex-end; align-items:flex-end; }
-.contrato-texto-huella { border:1px solid #8fa0b3; padding:18px 8px 5px; border-radius:4px; font:9px Arial,sans-serif; color:#60768f; }
-.contrato-texto-linea { border-bottom:1px solid #526980; width:100%; }
-.contrato-texto-anexo { border-top:1px solid #dce5ef; padding-top:10px; margin-top:10px!important; }
-.contrato-texto-aviso { font-size:9px; font-style:italic; color:#59697b; margin-top:14px!important; }
-body>.contrato-texto-documento { display:none; }
-@media(max-width:720px) { .contrato-texto-preview { padding:9px; } .contrato-texto-acciones { flex-wrap:wrap; } }
-@page { size:A4 portrait; margin:12mm; }
+/* Contrato A4 en formato formal, inspirado en el PDF entregado por el equipo. */
+.contrato-modal { width: min(96vw, 1080px) !important; max-height: 93vh !important; }
+.contrato-editor { display: grid; gap: 16px; }
+.contrato-resumen { margin: 0; color: #39546f; line-height: 1.55; }
+.contrato-formulario { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.contrato-formulario label { color: #223d5a; display: grid; gap: 6px; font-weight: 600; }
+.contrato-formulario input { min-width: 0; width: 100%; box-sizing: border-box; }
+.contrato-vista-previa { max-height: 520px; overflow: auto; padding: 16px; border: 1px solid #d8e3ed; border-radius: 12px; background: #ecf2f9; }
+.contrato-vista-titulo { color: #355b83; font-size: 0.9rem; font-weight: 700; margin: 0 0 13px; }
+.contrato-revision { display: flex; gap: 9px; line-height: 1.45; align-items: flex-start; font-size: .93rem; color: #38516d; }
+.contrato-revision input { margin-top: 4px; }
+.contrato-acciones { display: flex; justify-content: flex-end; gap: 10px; }
+.contrato-ayuda { color: #91501a; font-size: .89rem; margin: 0; }
+body > .contrato-impresion { display: none; }
+.contrato-impresion { font-family: Georgia, 'Times New Roman', serif; font-size: 10.5px; color: #182b46; line-height: 1.55; }
+.contrato-hoja { background: white; width: 210mm; min-height: 297mm; box-sizing: border-box; padding: 13mm 17mm 15mm; display: flex; flex-direction: column; margin: 0 auto 18px; box-shadow: 0 3px 15px #11294b19; }
+.contrato-pagina-cabecera { background: #0e305c; color: white; margin: -13mm -17mm 16px; padding: 14px 17mm; font: 12px/1.25 Arial, sans-serif; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.contrato-pagina-principal { min-height: 160px; align-items: flex-start; }
+.contrato-marca { display:flex; align-items:center; gap: 10px; }
+.contrato-marca-icono { display:flex; align-items:center; justify-content:center; border-radius: 7px; background: #1875e8; height:35px; width:35px; font: bold 22px Arial, sans-serif; color:white; }
+.contrato-marca strong { display: block; font-size: 17px; }
+.contrato-marca small { display: block; font-size: 9px; opacity:.84; }
+.contrato-nombre-corto { margin-left:auto; font-size:10px; }
+.contrato-pagina-etiqueta { display:none; }
+.contrato-titulo-principal { width:100%; align-self:flex-end; color:white; margin-top:9px; }
+.contrato-titulo-principal h1 { font: bold 20px/1.15 Arial,sans-serif; margin: 0 0 7px; }
+.contrato-titulo-principal p { margin:0; font-size:10px; }
+.contrato-hoja-contenido { flex: 1; }
+.contrato-hoja-contenido > h2 { font: bold 10px/1.4 Arial,sans-serif; letter-spacing:.14em; color:#0b579f; margin: 16px 0 7px; }
+.contrato-hoja-contenido > p { margin: 7px 0 10px; text-align:justify; }
+.contrato-condiciones { background: #eaf2ff; border-radius: 8px; padding: 9px 13px; text-align:justify; }
+.contrato-condiciones p { margin: 0; }
+.contrato-condiciones .contrato-nota-condiciones { font: 9px/1.45 Arial,sans-serif; margin-top: 8px; color:#365371; }
+.contrato-clausula { margin: 15px 0 9px; break-inside:avoid; }
+.contrato-clausula-encabezado { display:flex; gap:8px; align-items:center; color:#193c68; font-family:Arial,sans-serif; }
+.contrato-numero-clausula { display:flex; flex:0 0 auto; align-items:center; justify-content:center; width:19px; height:19px; background:#1973e6; color:white; border-radius:4px; font-size:10px; font-weight:700; }
+.contrato-clausula-rotulo { color:#246ba9; letter-spacing:.07em; font-weight:700; font-size:9px; }
+.contrato-clausula-encabezado b { font-size:11px; }
+.contrato-clausula p { text-align:justify; margin: 5px 0 0 27px; }
+.contrato-hoja-clausulas .contrato-clausula { margin: 22px 0; }
+.contrato-hoja-firma .contrato-clausula { margin: 14px 0; }
+.contrato-fecha-firma { border-top: 1px solid #d6e2f0; padding-top:13px; margin-top:16px !important; }
+.contrato-firmantes { display:grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top:22px; }
+.contrato-firmante { display:flex; flex-direction:column; align-items:center; gap:4px; text-align:center; font:10px/1.35 Arial,sans-serif; }
+.contrato-firmante strong { margin-top:4px; color:#153f6c; }
+.contrato-firmante small { color:#46607c; }
+.contrato-huella { border:1px solid #9baab9; height:48px; width:43px; display:flex; align-items:center; justify-content:center; border-radius:4px; font-size:9px; color:#6a7c91; }
+.contrato-huella-fantasma { border-color:transparent; }
+.contrato-firma-linea { border-bottom:1px solid #42658e; width:100%; margin-top:11px; }
+.contrato-anexo-aviso { background:#eaf2ff; color:#244c7a; padding:10px 13px; border-radius:5px; margin-top:22px !important; }
+.contrato-anexo-aviso strong { letter-spacing:.12em; color:#0c65bb; margin-right:9px; }
+.contrato-generado { color:#4b6279; font-size:9px; font-style:italic; }
+.contrato-pagina-pie { border-top:1px solid #d4e0ef; padding-top:9px; margin-top:12px; display:flex; justify-content:space-between; gap:10px; font:9px Arial,sans-serif; color:#425974; }
+.contrato-tabla { border-collapse:collapse; width:100%; margin-top:15px; font:10px/1.45 Arial,sans-serif; }
+.contrato-tabla th,.contrato-tabla td { padding:6px 5px; border-bottom:1px solid #dbe6f1; text-align:right; }
+.contrato-tabla th:nth-child(2),.contrato-tabla td:nth-child(2) { text-align:left; }
+.contrato-tabla th:first-child,.contrato-tabla td:first-child { text-align:center; }
+.contrato-tabla thead th,.contrato-tabla tfoot th { background:#eaf2ff; color:#0b579f; }
+.contrato-tabla tr { break-inside:avoid; }
+.contrato-tabla thead { display:table-header-group; }
+.contrato-anexo-advertencia { margin-top:15px !important; font-size:9px; color:#536a82; }
+@media (max-width:900px) { .contrato-vista-previa .contrato-impresion { min-width:750px; } }
+@media (max-width:600px) { .contrato-formulario { grid-template-columns:1fr; } .contrato-acciones { flex-wrap: wrap; } }
+@page { size: A4 portrait; margin: 14mm 11mm 16mm; }
 @media print {
-  html,body { margin:0!important; padding:0!important; background:#fff!important; }
-  body.contrato-texto-print-active>* { display:none!important; }
-  body.contrato-texto-print-active>.contrato-texto-documento { display:block!important; }
-  body.contrato-texto-print-active>.contrato-texto-documento .contrato-texto-hoja { width:100%; min-height:273mm; padding:0; box-shadow:none; margin:0; break-after:page; page-break-after:always; }
-  body.contrato-texto-print-active>.contrato-texto-documento .contrato-texto-hoja:last-child { break-after:auto; page-break-after:auto; }
-  .contrato-texto-encabezado,.contrato-texto-monograma { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  html,body { padding:0!important; margin:0!important; background:white!important; }
+  body > #root, body > .cronograma-impresion { display:none!important; }
+  body > .contrato-impresion { display:block!important; width:100%!important; }
+  body > .contrato-impresion .contrato-hoja { box-shadow:none!important; margin:0!important; width:100%; min-height:262mm; max-width:none; padding:0; break-after: page; page-break-after:always; }
+  body > .contrato-impresion .contrato-hoja:last-child { break-after:auto; page-break-after:auto; }
+  body > .contrato-impresion .contrato-pagina-cabecera { margin:0 0 14px; padding:12px 15px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  body > .contrato-impresion .contrato-hoja { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
 }
-
-/* Nombre comercial visible, distinto de la razón social legal configurada. */
-.contrato-texto-nombre-comercial { text-align:center!important; margin:4px 0 4px!important; font:800 10px Arial,sans-serif; letter-spacing:2px; color:#216bb9; }
-.contrato-texto-marca b { font-size:14px; }
-.contrato-texto-vista .contrato-texto-acciones .primary { min-width:192px; }
-@media print {
-  /* Oculta el cronograma cuando se imprime el contrato: ambos documentos
-     están montados al mismo tiempo dentro de la pantalla de Préstamos. */
-  body.contrato-texto-print-active > .cronograma-impresion { display:none!important; visibility:hidden!important; }
-  body.contrato-texto-print-active > .contrato-texto-documento { display:block!important; visibility:visible!important; }
-}
-
-/* Un contrato con datos institucionales faltantes se puede imprimir, pero solo como borrador. */
-.contrato-texto-marca-borrador { color:#617890; font-weight:500; font-size:9px; letter-spacing:.035em; }
-.contrato-texto-estado-borrador { color:#566475; border-top:1px solid #e1e7ef; padding-top:8px; font:10px/1.35 Arial,sans-serif; }

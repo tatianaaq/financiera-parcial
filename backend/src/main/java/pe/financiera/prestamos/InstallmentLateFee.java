@@ -10,9 +10,13 @@ final class InstallmentLateFee {
 
     private InstallmentLateFee() {}
 
+    /**
+     * Calcula mora simple: saldo vencido x 1% x días de atraso.
+     * La mora acumulada nunca se incorpora a la base diaria (no hay capitalización).
+     */
     static BigDecimal pending(Installment installment, LocalDate date) {
-        if (!installment.lateFeeEnabled || installment.dueDate == null
-                || !date.isAfter(installment.dueDate)) {
+        if (installment == null || !installment.lateFeeEnabled || installment.dueDate == null
+                || date == null || !date.isAfter(installment.dueDate)) {
             return BigDecimal.ZERO;
         }
 
@@ -21,21 +25,47 @@ final class InstallmentLateFee {
             firstDay = installment.lateFeeResumeOn;
         }
         long days = Math.max(0, ChronoUnit.DAYS.between(firstDay, date) + 1);
-        BigDecimal accrued = installment.scheduledOutstanding().max(BigDecimal.ZERO)
-                .multiply(DAILY_RATE).multiply(BigDecimal.valueOf(days));
-        return installment.lateFeeBalance.add(accrued).setScale(2, RoundingMode.HALF_UP);
+
+        // La tasa diaria se aplica únicamente al saldo de capital/interés/seguro
+        // aún pendiente. Se multiplica por los días: la mora no genera más mora.
+        BigDecimal scheduledBalance = installment.scheduledOutstanding().max(BigDecimal.ZERO);
+        BigDecimal dailyFee = scheduledBalance.multiply(DAILY_RATE);
+        BigDecimal accrued = dailyFee.multiply(BigDecimal.valueOf(days));
+        BigDecimal frozenUnpaidFee = installment.lateFeeBalance != null
+                ? installment.lateFeeBalance.max(BigDecimal.ZERO)
+                : BigDecimal.ZERO;
+
+        return frozenUnpaidFee.add(accrued).setScale(2, RoundingMode.HALF_UP);
     }
 
-    static BigDecimal applyPayment(Installment installment, LocalDate date, BigDecimal remaining) {
+    static BigDecimal applyPayment(
+            Installment installment,
+            LocalDate date,
+            BigDecimal remaining,
+            boolean amortizedScheduledDebt) {
         if (!installment.lateFeeEnabled || !date.isAfter(installment.dueDate)) {
             return BigDecimal.ZERO;
         }
 
         BigDecimal pending = pending(installment, date);
-        BigDecimal applied = remaining.min(pending);
+        BigDecimal applied = remaining.max(BigDecimal.ZERO).min(pending);
         installment.lateFeeBalance = pending.subtract(applied);
         installment.lateFeePaid = installment.lateFeePaid.add(applied);
-        installment.lateFeeResumeOn = date.withDayOfMonth(1).plusMonths(1);
+
+        // Solo se congela la mora del mes cuando el pago redujo el saldo de la cuota
+        // (capital, interés o seguro). Pagar únicamente mora no debe detener su cálculo.
+        if (amortizedScheduledDebt) {
+            installment.lateFeeResumeOn = date.withDayOfMonth(1).plusMonths(1);
+        } else if (applied.signum() > 0) {
+            // Si solo se pagó mora, fija el corte al día siguiente para no duplicar
+            // lo ya acumulado y continuar cobrando desde el día posterior. No adelantes
+            // una pausa mensual que ya se haya activado por una amortización previa.
+            LocalDate nextAccrualDay = date.plusDays(1);
+            if (installment.lateFeeResumeOn == null
+                    || installment.lateFeeResumeOn.isBefore(nextAccrualDay)) {
+                installment.lateFeeResumeOn = nextAccrualDay;
+            }
+        }
         return applied;
     }
 }

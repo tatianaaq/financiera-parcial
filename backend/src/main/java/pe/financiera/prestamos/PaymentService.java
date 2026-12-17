@@ -103,6 +103,7 @@ public class PaymentService {
 
         BigDecimal amount = paidAmount.setScale(2, RoundingMode.HALF_UP);
         LocalDate paidOn = LoanCalendar.todayInLima();
+        validateInstallmentPriority(installment, paidOn);
         validateAmountAgainstInstallment(amount, installment, paidOn);
 
         Payment payment = new Payment();
@@ -124,7 +125,7 @@ public class PaymentService {
     }
 
     @Transactional
-    public Payment registerCashPayment(Long installmentId, BigDecimal amountInput, String reference, AppUser currentUser) {
+    public Payment registerCashPayment(Long installmentId, BigDecimal amountInput, String reference, AppUser currentUser, Boolean fullPayment) {
         Installment installment = installmentRepository.findByIdForUpdate(installmentId)
                 .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada"));
         Loan loan = loanRepository.findByIdForUpdate(installment.loan.id)
@@ -133,7 +134,17 @@ public class PaymentService {
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
         LocalDate paidOn = LoanCalendar.todayInLima();
+        validateInstallmentPriority(installment, paidOn);
         validateAmountAgainstInstallment(amount, installment, paidOn);
+        BigDecimal balance = installment.outstandingOn(paidOn).setScale(2, RoundingMode.HALF_UP);
+        boolean settles = amount.compareTo(balance) == 0;
+        if (Boolean.TRUE.equals(fullPayment) && !settles) {
+            throw new PaymentConflictException("El saldo cambió. Actualiza los datos antes de cobrar.");
+        }
+        BigDecimal cashReceived = CashPaymentRounding.downToTenCents(amount);
+        if (!settles && cashReceived.compareTo(amount) != 0) {
+            throw new IllegalArgumentException("El abono parcial en efectivo debe ser múltiplo de S/ 0.10.");
+        }
 
         String effectiveRef = (reference != null && !reference.isBlank())
                 ? reference.trim()
@@ -147,7 +158,8 @@ public class PaymentService {
         payment.loan = loan;
         payment.registeredBy = currentUser;
         payment.paidAt = paidOn;
-        payment.amount = amount;
+        payment.amount = cashReceived;
+        payment.cashRoundingAdjustment = amount.subtract(cashReceived);
         payment.method = "CASH";
         payment.reference = effectiveRef;
 
@@ -172,6 +184,7 @@ public class PaymentService {
                     "No puedes registrar un pago en efectivo: primero debes abrir la caja de la sucursal."
             );
         }
+        if (payment.amount.signum() == 0) return;
         jdbcTemplate.update("""
                 INSERT INTO cash_movements(
                     session_id, recorded_by_id, created_at, movement_type,
@@ -198,6 +211,7 @@ public class PaymentService {
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
         LocalDate paidOn = LoanCalendar.todayInLima();
+        validateInstallmentPriority(installment, paidOn);
         validateAmountAgainstInstallment(amount, installment, paidOn);
 
         if (operationCode == null || operationCode.isBlank()) {
@@ -233,7 +247,8 @@ public class PaymentService {
         if (actor == null || !actor.enabled) throw new AccessDeniedException("Usuario no autenticado.");
         Loan loan = loanRepository.findById(loanId)
                 .orElseThrow(() -> new IllegalArgumentException("Préstamo no encontrado: " + loanId));
-        if (!"ADMIN".equals(actor.role) && (!"ADVISOR".equals(actor.role)
+        String actorRole = actor.role == null ? "" : actor.role.trim().toUpperCase(Locale.ROOT).replaceFirst("^ROLE_", "");
+        if (!"ADMIN".equals(actorRole) && (!"ADVISOR".equals(actorRole)
                 || actor.agency == null || loan.agency == null
                 || !actor.agency.id.equals(loan.agency.id))) {
             throw new AccessDeniedException("No tienes acceso al historial de pagos de este préstamo.");
@@ -257,6 +272,7 @@ public class PaymentService {
                     payment.id,
                     payment.paidAt,
                     payment.amount,
+                    payment.cashRoundingAdjustment,
                     payment.method,
                     installment != null ? installment.id : null,
                     installment != null ? installment.number : null,
@@ -276,9 +292,14 @@ public class PaymentService {
     }
 
     private void validateAdvisorAndAgency(AppUser user, Loan loan) {
-        if (user == null || !user.enabled || !"ADVISOR".equals(user.role)
+        String role = user == null || user.role == null ? "" : user.role.trim().toUpperCase(Locale.ROOT).replaceFirst("^ROLE_", "");
+        if (user == null || !user.enabled || !"ADVISOR".equals(role)
                 || user.agency == null || !user.agency.enabled)
             throw new AccessDeniedException("Se requiere un asesor autenticado de una sucursal habilitada.");
+        String loanStatus = LoanCollectionStatus.forLoan(loan, installmentRepository.findByLoanIdOrderByNumber(loan.id), LoanCalendar.todayInLima());
+        if (Set.of("JUDICIAL", "FINALIZADO", "PAGADO", "PAGADA", "CANCELADO", "CERRADO").contains(loanStatus)) {
+            throw new IllegalArgumentException("El préstamo no admite nuevos pagos por su estado actual.");
+        }
         Long userAgencyId = user.agency != null ? user.agency.id : null;
         Long loanAgencyId = loan.agency != null ? loan.agency.id : null;
         if (loanAgencyId == null || !userAgencyId.equals(loanAgencyId)) {
@@ -294,6 +315,28 @@ public class PaymentService {
             throw new IllegalArgumentException("El importe debe tener como máximo dos decimales.");
         }
         return amountInput.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Orden obligatorio de cobro: solo puede pagarse la primera cuota con saldo.
+     * Un abono parcial no libera las cuotas posteriores; la cuota anterior debe
+     * quedar completamente saldada, incluida la mora pendiente.
+     */
+    public void validateInstallmentPriority(Installment target, LocalDate date) {
+        if (target == null || target.loan == null || target.loan.id == null) {
+            throw new IllegalArgumentException("No se pudo identificar el préstamo de la cuota.");
+        }
+        Installment previousPending = installmentRepository.findByLoanIdOrderByNumber(target.loan.id).stream()
+                .filter(row -> row.number < target.number)
+                .filter(row -> row.outstandingOn(date).signum() > 0)
+                .min(java.util.Comparator.comparingInt(row -> row.number))
+                .orElse(null);
+        if (previousPending != null) {
+            throw new PaymentConflictException(
+                    "Prioridad de pago: primero debes cancelar completamente la cuota "
+                            + previousPending.number + ". Después podrás pagar la cuota " + target.number + "."
+            );
+        }
     }
 
     private void validateAmountAgainstInstallment(BigDecimal amount, Installment installment, LocalDate paidOn) {
@@ -414,8 +457,10 @@ public class PaymentService {
         BigDecimal priPaid = installment.principalPaid != null ? installment.principalPaid : BigDecimal.ZERO;
         BigDecimal principalPending = priDue.subtract(priPaid).max(BigDecimal.ZERO);
         BigDecimal principalAlloc = remaining.min(principalPending).setScale(2, RoundingMode.HALF_UP);
+        boolean amortizedScheduledDebt = insuranceAlloc.add(interestAlloc).add(principalAlloc)
+                .compareTo(BigDecimal.ZERO) > 0;
         BigDecimal lateFeeAlloc = InstallmentLateFee.applyPayment(
-                installment, payment.paidAt, remaining.subtract(principalAlloc));
+                installment, payment.paidAt, remaining.subtract(principalAlloc), amortizedScheduledDebt);
 
         installment.insurancePaid = insPaid.add(insuranceAlloc);
         installment.interestPaid = intPaid.add(interestAlloc);
@@ -426,9 +471,19 @@ public class PaymentService {
         }
         installmentRepository.save(installment);
 
-        // Actualizar capital pendiente del préstamo únicamente por el capital amortizado
+        // Actualizar capital pendiente únicamente por el capital amortizado.
         if (principalAlloc.compareTo(BigDecimal.ZERO) > 0 && loan.outstandingPrincipal != null) {
             loan.outstandingPrincipal = loan.outstandingPrincipal.subtract(principalAlloc).max(BigDecimal.ZERO);
+        }
+
+        // El préstamo pasa a PAGADO solo cuando todas sus cuotas, incluida la mora,
+        // quedaron completamente saldadas.
+        boolean allInstallmentsSettled = installmentRepository.findByLoanIdOrderByNumber(loan.id).stream()
+                .allMatch(row -> row.outstandingOn(payment.paidAt).signum() <= 0);
+        if (allInstallmentsSettled) {
+            loan.status = "PAGADO";
+        }
+        if (principalAlloc.compareTo(BigDecimal.ZERO) > 0 || allInstallmentsSettled) {
             loanRepository.save(loan);
         }
 

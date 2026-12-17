@@ -1,9 +1,8 @@
-
 import { useEffect, useState } from 'react';
 import { api, money } from '../../api/api';
 import type {
   AgencyDashboard,
-  Client,
+  Dashboard as DashboardSummary,
   Loan,
   Me
 } from '../../types/models';
@@ -21,7 +20,7 @@ const loanNumber = (id: number) =>
     `PR-${String(id).padStart(6, '0')}`;
 
 function dateLabel(value: string) {
-  const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const match = value?.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);
   return match
       ? `${match[3]}/${match[2]}/${match[1]}`
       : value || '—';
@@ -32,8 +31,8 @@ export function Dashboard({
                             go,
                             notify
                           }: Props) {
-  const [clients, setClients] = useState<Client[]>([]);
-  const [loans, setLoans] = useState<Loan[]>([]);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [recentLoans, setRecentLoans] = useState<Loan[]>([]);
   const [branches, setBranches] = useState<AgencyDashboard[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -46,14 +45,15 @@ export function Dashboard({
       setLoadError('');
 
       try {
-        const [clientData, loanData] = await Promise.all([
-          api<Client[]>('/clients'),
-          api<Loan[]>('/loans')
-        ]);
+        // /dashboard devuelve los totales completos de la agencia autenticada.
+        // No usar /loans para calcular los KPIs: ese endpoint aplica el filtro
+        // de cartera operativa y puede excluir préstamos futuros, pagados
+        // o judiciales que sí deben contar en el resumen histórico.
+        const summaryData = await api<DashboardSummary>('/dashboard');
 
         if (!active) return;
-        setClients(clientData);
-        setLoans(loanData);
+        setSummary(summaryData);
+        setRecentLoans(summaryData.recentLoans ?? []);
 
         if (me.role === 'ADMIN') {
           try {
@@ -91,19 +91,12 @@ export function Dashboard({
     return () => {
       active = false;
     };
-  }, [me.role, notify]);
+  }, [me.role, me.agencyId, notify]);
 
-  const totalClients = clients.length;
-  const totalLoans = loans.length;
-  const originalCapital = loans.reduce(
-      (total, loan) => total + Number(loan.principal || 0),
-      0
-  );
-
-  const recentLoans = [...loans]
-      .sort((a, b) => b.id - a.id)
-      .slice(0, 5);
-
+  const totalClients = summary?.clients ?? 0;
+  const totalLoans = summary?.totalLoans ?? 0;
+  const originalCapital = summary?.originalCapital ?? 0;
+  const agencyName = summary?.agency || me.agency;
   const isAdmin = me.role === 'ADMIN';
 
   return (
@@ -122,7 +115,7 @@ export function Dashboard({
             <p>
               {isAdmin
                   ? 'Total nacional'
-                  : `Total de la sede ${me.agency}`}
+                  : `Total de la sede ${agencyName}`}
             </p>
           </article>
 
@@ -136,7 +129,11 @@ export function Dashboard({
               {loading ? '—' : totalLoans}
             </strong>
 
-            <p>Préstamos otorgados</p>
+            <p>
+              {isAdmin
+                  ? 'Total de todas las sedes'
+                  : `Préstamos de ${agencyName}`}
+            </p>
           </article>
 
           <article className="resumen-kpi">
@@ -149,7 +146,11 @@ export function Dashboard({
               {loading ? '—' : money(originalCapital)}
             </strong>
 
-            <p>Capital total desembolsado</p>
+            <p>
+              {isAdmin
+                  ? 'Capital histórico de todas las sedes'
+                  : `Capital histórico de ${agencyName}`}
+            </p>
           </article>
         </section>
 
@@ -162,9 +163,7 @@ export function Dashboard({
         <section className="resumen-table-panel">
           <header className="resumen-section-head">
             <div className="resumen-section-title">
-            <span className="resumen-icon blue small">
-              ▤
-            </span>
+              <span className="resumen-icon blue small">▤</span>
               <h3>Últimos préstamos registrados</h3>
             </div>
 
@@ -193,10 +192,7 @@ export function Dashboard({
               <tbody>
               {loading ? (
                   <tr>
-                    <td
-                        colSpan={6}
-                        className="resumen-empty"
-                    >
+                    <td colSpan={6} className="resumen-empty">
                       Cargando préstamos…
                     </td>
                   </tr>
@@ -211,36 +207,30 @@ export function Dashboard({
                           {loan.companyName || loan.client}
                         </td>
 
-                        <td>
-                          {money(loan.principal)}
-                        </td>
-
+                        <td>{money(loan.principal)}</td>
                         <td>{loan.installments}</td>
 
                         <td>
-                      <span
-                          className={`resumen-status ${
-                              loan.status === 'FINALIZADO'
-                                  ? 'finished'
-                                  : 'active'
-                          }`}
-                      >
-                        {loan.status}
-                      </span>
+                          <span
+                              className={`resumen-status ${
+                                  loan.status === 'FINALIZADO' ||
+                                  loan.status === 'PAGADO' ||
+                                  loan.status === 'PAGADA'
+                                      ? 'finished'
+                                      : 'active'
+                              }`}
+                          >
+                            {loan.status}
+                          </span>
                         </td>
 
-                        <td>
-                          {dateLabel(loan.disbursedAt)}
-                        </td>
+                        <td>{dateLabel(loan.disbursedAt)}</td>
                       </tr>
                   ))
               ) : (
                   <tr>
-                    <td
-                        colSpan={6}
-                        className="resumen-empty"
-                    >
-                      Todavía no hay préstamos registrados.
+                    <td colSpan={6} className="resumen-empty">
+                      Todavía no hay préstamos registrados en {agencyName}.
                     </td>
                   </tr>
               )}
@@ -276,26 +266,23 @@ export function Dashboard({
                             <td>{branch.clients}</td>
                             <td>{branch.totalLoans}</td>
                             <td>
-                        <span
-                            className={`resumen-status ${
-                                branch.enabled
-                                    ? 'enabled'
-                                    : 'finished'
-                            }`}
-                        >
-                          {branch.enabled
-                              ? 'Habilitada'
-                              : 'Inactiva'}
-                        </span>
+                              <span
+                                  className={`resumen-status ${
+                                      branch.enabled
+                                          ? 'enabled'
+                                          : 'finished'
+                                  }`}
+                              >
+                                {branch.enabled
+                                    ? 'Habilitada'
+                                    : 'Inactiva'}
+                              </span>
                             </td>
                           </tr>
                       ))
                   ) : (
                       <tr>
-                        <td
-                            colSpan={4}
-                            className="resumen-empty"
-                        >
+                        <td colSpan={4} className="resumen-empty">
                           {loading
                               ? 'Cargando agencias…'
                               : 'Sin información disponible.'}

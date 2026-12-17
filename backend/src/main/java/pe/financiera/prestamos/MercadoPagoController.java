@@ -53,7 +53,7 @@ class MercadoPagoController {
     }
 
     @PostMapping("/checkout")
-    @PreAuthorize("hasRole('ADVISOR')")
+    @PreAuthorize("isAuthenticated()")
     ResponseEntity<MercadoPagoCheckoutResponse> createCheckout(
             @Valid @RequestBody MercadoPagoCheckoutRequest request,
             Authentication authentication
@@ -72,6 +72,22 @@ class MercadoPagoController {
     }
 
     
+    @GetMapping("/orders/{orderId}/status")
+    @PreAuthorize("isAuthenticated()")
+    ResponseEntity<MercadoPagoOrderStatusResponse> getOrderStatus(
+            @PathVariable Long orderId,
+            Authentication authentication
+    ) {
+        if (authentication == null || authentication.getName() == null) {
+            throw new AccessDeniedException("Usuario no autenticado.");
+        }
+
+        AppUser actor = users.findByUsername(authentication.getName())
+                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado."));
+
+        return ResponseEntity.ok(mercadoPagoService.getOrderStatus(orderId, actor));
+    }
+
 @PostMapping("/webhook")
 public ResponseEntity<Void> receiveWebhook(
         @RequestHeader(value = "x-signature", required = false)
@@ -121,6 +137,12 @@ public ResponseEntity<Void> receiveWebhook(
     ResponseEntity<ApiErrorResponse> forbidden(AccessDeniedException e) {
         String msg = e.getMessage() != null ? e.getMessage() : "Acceso denegado.";
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiErrorResponse(msg));
+    }
+
+    @ExceptionHandler(PaymentConflictException.class)
+    ResponseEntity<ApiErrorResponse> paymentConflict(PaymentConflictException e) {
+        String msg = e.getMessage() != null ? e.getMessage() : "La cuota no cumple el orden de pago.";
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiErrorResponse(msg));
     }
 
     @ExceptionHandler(MercadoPagoOrderConflictException.class)

@@ -8,7 +8,6 @@ import { Dashboard } from './pages/dashboard/Dashboard';
 import { Clientes } from './pages/clientes/Clientes';
 import { Prestamos } from './pages/prestamos/Prestamos';
 import { Caja } from './pages/caja/Caja';
-import { Pagos } from './pages/Pagos';
 
 import type { LinkedDocument } from './pages/clientes/RucLookup';
 
@@ -16,14 +15,12 @@ type Page =
     | 'dashboard'
     | 'clients'
     | 'loans'
-    | 'payments'
     | 'cash';
 
 const titles: Record<Page, string> = {
     dashboard: 'Resumen',
     clients: 'Clientes',
     loans: 'Préstamos',
-    payments: 'Pagos',
     cash: 'Caja'
 };
 
@@ -91,7 +88,6 @@ export default function App() {
             target !== 'dashboard' &&
             target !== 'clients' &&
             target !== 'loans' &&
-            target !== 'payments' &&
             target !== 'cash'
         ) {
             return;
@@ -101,10 +97,6 @@ export default function App() {
         if (target === 'cash' && me?.role !== 'ADVISOR') {
             return;
         }
-        if (target === 'payments' && me?.role !== 'ADVISOR') {
-            return;
-        }
-
         if (target === 'loans') {
             setLoanDni(undefined);
             setLoanClientId(undefined);
@@ -208,7 +200,7 @@ export default function App() {
 
     // MENÚ PRINCIPAL
     // Admin: Resumen, Clientes, Préstamos
-    // Asesor: Resumen, Clientes, Préstamos, Caja
+    // Asesor: Resumen, Clientes, Préstamos, Caja (los pagos se registran desde el cronograma).
     const navigation: Array<{
         key: Page;
         symbol: string;
@@ -231,11 +223,6 @@ export default function App() {
         },
         ...(isAdvisor
             ? [
-                {
-                    key: 'payments' as Page,
-                    symbol: '$',
-                    label: 'Pagos'
-                },
                 {
                     key: 'cash' as Page,
                     symbol: '▣',
@@ -290,17 +277,6 @@ export default function App() {
                     setPage('clients');
                 }}
                 initialDni={loanDni}
-            />
-        );
-    } else if (
-        currentPage === 'payments' &&
-        isAdvisor
-    ) {
-        pageNode = (
-            <Pagos
-                key={`${me.id}:${me.agencyId}`}
-                me={me}
-                notify={notify}
             />
         );
     } else if (
