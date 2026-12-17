@@ -414,7 +414,6 @@ export function Pagos({
   );
   const balance = Number(selectedInstallment?.outstanding ?? 0);
   const cashPayoff = Number(selectedInstallment?.cashPayoff ?? balance);
-  const cashAdjustment = Math.round((balance - cashPayoff) * 100) / 100;
   const parsedAmount = partial ? Number(amount) : balance;
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && Math.abs(parsedAmount * 100 - Math.round(parsedAmount * 100)) < 0.000001 && parsedAmount <= balance + 0.000001
     && (mode !== 'CASH' || !partial || Math.round(parsedAmount * 100) % 10 === 0);
@@ -650,8 +649,7 @@ export function Pagos({
                 <label><input type="radio" name="payment-size" checked={!partial} onChange={() => { setPartial(false); if (selectedInstallment) setAmount(Number(selectedInstallment.outstanding).toFixed(2)); }} /> Pago completo <small>{money(mode === 'CASH' ? cashPayoff : balance)}</small></label>
                 <label><input type="radio" name="payment-size" checked={partial} onChange={() => setPartial(true)} /> Abono parcial</label>
               </fieldset>
-              <label className="payments-field"><span>Importe (S/)</span><input type="number" inputMode="decimal" min="0.01" max={balance} step="0.01" value={!partial ? (mode === 'CASH' ? cashPayoff : balance).toFixed(2) : amount} onChange={event => setAmount(event.target.value)} readOnly={!partial} required />{mode === 'CASH' && <small>Máximo para esta cuota: {money(balance)}</small>}</label>
-              {mode === 'CASH' && !partial && cashAdjustment > 0 && <small>Descuento por redondeo en efectivo {money(cashAdjustment)}.</small>}
+              <label className="payments-field"><span>Importe (S/)</span><input type="number" inputMode="decimal" min="0.01" max={balance} step="0.01" value={!partial ? (mode === 'CASH' ? cashPayoff : balance).toFixed(2) : amount} onChange={event => setAmount(event.target.value)} readOnly={!partial} required /></label>
               {mode === 'CASH' && partial && <small>El abono en efectivo debe ser múltiplo de S/ 0.10.</small>}
 
               {mode === 'MERCADO_PAGO' && <label className="payments-field"><span>Correo</span><input type="email" value={payerEmail} onChange={event => setPayerEmail(event.target.value)} maxLength={128} autoComplete="email" required placeholder="cliente@correo.com" />{!embedded && <small>Mercado Pago lo requiere para abrir el checkout.</small>}</label>}
