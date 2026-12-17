@@ -331,6 +331,58 @@ function ComprobantePago({
   const issuerAddress =
     import.meta.env.VITE_EMISOR_DIRECCION
     || 'Domicilio fiscal por configurar';
+  
+  const aCentimos = (valor: unknown) =>
+    Math.round(Number(valor ?? 0) * 100);
+
+const capitalCentimos = aCentimos(payment.principalAmount);
+const interesCentimos = aCentimos(payment.interestAmount);
+const seguroCentimos = aCentimos(payment.insuranceAmount);
+const moraCentimos = aCentimos(payment.lateFeeAmount);
+
+const descuentoCentimos = aCentimos(
+    payment.cashRoundingAdjustment
+);
+
+const importePagadoCentimos = aCentimos(payment.amount);
+
+const desgloseDisponible =
+    [
+        payment.principalAmount,
+        payment.interestAmount,
+        payment.insuranceAmount,
+        payment.lateFeeAmount
+    ].every(valor => valor != null) &&
+    capitalCentimos +
+        interesCentimos +
+        seguroCentimos +
+        moraCentimos ===
+        importePagadoCentimos + descuentoCentimos;
+
+// Tasa utilizada para la simulación tributaria
+const tasaIgv = 0.18;
+
+// El interés incluye el IGV
+const valorGravadoCentimos = Math.round(
+    interesCentimos / (1 + tasaIgv)
+);
+
+const igvCentimos =
+    interesCentimos - valorGravadoCentimos;
+
+// Capital fuera de la base del IGV
+const valorInafectoCentimos = capitalCentimos;
+
+const otrosCargosCentimos =
+    seguroCentimos + moraCentimos;
+
+const subtotalCentimos =
+    valorGravadoCentimos + valorInafectoCentimos;
+
+const formatoTributario = (centimos: number) =>
+    desgloseDisponible
+        ? money(centimos / 100)
+        : '—';
 
   return (
     <div
@@ -433,36 +485,61 @@ function ComprobantePago({
           </div>
 
           <div className="sunat-totals">
-            <div>
-              <span>Subtotal:</span>
-              <strong>{money(subtotal)}</strong>
-            </div>
+    <table className="sunat-tax-table">
+        <tbody>
+            <tr>
+                <td>Sub Total Ventas:</td>
+                <td>{formatoTributario(subtotalCentimos)}</td>
+            </tr>
 
-            <div>
-              <span>Descuento por redondeo:</span>
-              <strong>{money(discount)}</strong>
-            </div>
+            <tr>
+                <td>Anticipos:</td>
+                <td>{money(0)}</td>
+            </tr>
 
-            <div>
-              <span>IGV:</span>
-              <small>No determinado</small>
-            </div>
+            <tr>
+                <td>Descuentos (redondeo):</td>
+                <td>{money(descuentoCentimos / 100)}</td>
+            </tr>
 
-            <div className="sunat-grand-total">
-              <span>IMPORTE TOTAL:</span>
-              <strong>{money(amount)}</strong>
-            </div>
-          </div>
+            <tr>
+                <td>Valor Venta (Op. Gravada):</td>
+                <td>{formatoTributario(valorGravadoCentimos)}</td>
+            </tr>
+
+            <tr>
+                <td>Op. Inafecta:</td>
+                <td>{formatoTributario(valorInafectoCentimos)}</td>
+            </tr>
+
+            <tr>
+                <td>Op. Exonerada:</td>
+                <td>{money(0)}</td>
+            </tr>
+
+            <tr>
+                <td>ISC:</td>
+                <td>{money(0)}</td>
+            </tr>
+
+            <tr>
+                <td>IGV (18 %):</td>
+                <td>{formatoTributario(igvCentimos)}</td>
+            </tr>
+
+            <tr>
+                <td>Otros cargos:</td>
+                <td>{formatoTributario(otrosCargosCentimos)}</td>
+            </tr>
+
+            <tr className="sunat-tax-total">
+                <td>Importe Total:</td>
+                <td>{money(payment.amount)}</td>
+            </tr>
+        </tbody>
+    </table>
+</div>
         </div>
-
-        <footer className="sunat-footer">
-          <strong>DOCUMENTO DE USO ACADÉMICO</strong>
-          <p>
-            Modelo de comprobante de pago.
-            No emitido ni validado por SUNAT.
-          </p>
-        </footer>
-
         <div className="sunat-actions payment-print-actions">
           <button
             type="button"
