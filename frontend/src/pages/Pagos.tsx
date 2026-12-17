@@ -6,6 +6,13 @@ import './Pagos.css';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 
+const transferDetails = {
+  bank: import.meta.env.VITE_TRANSFER_BANK || 'Banco',
+  account: import.meta.env.VITE_TRANSFER_ACCOUNT || '',
+  cci: import.meta.env.VITE_TRANSFER_CCI || '',
+  holder: import.meta.env.VITE_TRANSFER_HOLDER || '',
+};
+
 type PaymentMode = 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'YAPE';
 type Checkout = {
   orderId: number;
@@ -1271,6 +1278,12 @@ export function Pagos({
               </>}
               {mode === 'CASH' && <label className="payments-field"><span>Referencia / nota <small>Opcional</small></span><input value={reference} onChange={event => setReference(event.target.value)} maxLength={180} placeholder="Ej. recibo o detalle de caja" /></label>}
               {mode === 'TRANSFER' && <>
+                {transferDetails.account && transferDetails.cci && transferDetails.holder && <div className="payments-transfer-account" role="note" aria-label="Datos de la cuenta para transferencias">
+                  <strong>Datos para realizar la transferencia</strong>
+                  <div><span>{transferDetails.bank}</span><b>{transferDetails.account}</b></div>
+                  <div><span>CCI</span><b>{transferDetails.cci}</b></div>
+                  <div><span>Titular</span><b>{transferDetails.holder}</b></div>
+                </div>}
                 <label className="payments-field"><span>Código de operación</span><input value={referenceCode} onChange={event => setReferenceCode(event.target.value)} maxLength={100} autoComplete="off" required placeholder="Código indicado por el banco" /></label>
                 <label className="payments-upload"><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={event => setReceipt(event.target.files?.[0] ?? null)} required /><span className="payments-upload-icon">↑</span><strong>{receipt ? receipt.name : 'Adjuntar comprobante'}</strong><small>{receipt ? `${(receipt.size / 1024 / 1024).toFixed(2)} MB · ${receipt.type}` : 'JPG, PNG, WEBP o PDF · máximo 5 MB'}</small></label>
               </>}

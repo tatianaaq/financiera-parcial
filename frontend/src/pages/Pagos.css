@@ -1494,3 +1494,35 @@
 .payments-yape-result.is-failed strong {
   color: #9a2f2f;
 }
+
+/* Datos bancarios visibles únicamente al seleccionar Transferencia. */
+.payments-transfer-account {
+  display: grid;
+  gap: 8px;
+  padding: 13px 15px;
+  border: 1px solid #d8e7f6;
+  border-radius: 10px;
+  background: #f2f7fd;
+  color: #294968;
+  font-size: 12px;
+}
+.payments-transfer-account > strong {
+  margin-bottom: 2px;
+  color: #1e4f7c;
+  font-size: 12px;
+}
+.payments-transfer-account > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.payments-transfer-account > div span {
+  color: #71859a;
+}
+.payments-transfer-account > div b {
+  color: #234665;
+  font-weight: 750;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
