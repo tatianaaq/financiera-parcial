@@ -1020,3 +1020,23 @@
 }
 
 .payments-installments-legend .judicial, .payments-alert-legend .judicial { background: #eee4ff; color: #6935a8; }
+
+/* Cuotas pagadas con fondo suave y tachado discreto. */
+.payments-installments-table tbody tr.payments-installment-row.paid > td,
+.payments-page-embedded .payments-installments-table tbody tr.payments-installment-row.paid > td {
+  background: #e5e7eb !important;
+  border-color: #c9cdd3;
+  color: #191c22 !important;
+  text-decoration-line: line-through;
+  text-decoration-color: #555b65;
+  text-decoration-thickness: 1px;
+}
+.payments-installments-table tbody tr.payments-installment-row.paid > td strong,
+.payments-page-embedded .payments-installments-table tbody tr.payments-installment-row.paid > td strong {
+  color: #191c22 !important;
+}
+.payments-installment-state.paid,
+.payments-page-embedded .payments-installment-state.paid {
+  background: #d3d7dd;
+  color: #191c22;
+}
