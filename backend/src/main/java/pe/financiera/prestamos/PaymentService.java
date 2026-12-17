@@ -71,6 +71,20 @@ public class PaymentService {
 
     @Transactional
     public Payment processApprovedMercadoPagoOrder(MercadoPagoOrder order, BigDecimal paidAmount, String operationRef) {
+        return processApprovedMercadoPagoOrder(order, paidAmount, operationRef, "MERCADO_PAGO");
+    }
+
+    @Transactional
+    public Payment processApprovedMercadoPagoOrder(
+            MercadoPagoOrder order,
+            BigDecimal paidAmount,
+            String operationRef,
+            String paymentMethod
+    ) {
+        String normalizedMethod = paymentMethod == null ? "" : paymentMethod.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("MERCADO_PAGO", "YAPE").contains(normalizedMethod)) {
+            throw new IllegalArgumentException("Medio de pago digital no válido.");
+        }
         if (order == null) {
             throw new IllegalArgumentException("Orden de Mercado Pago requerida");
         }
@@ -84,7 +98,7 @@ public class PaymentService {
                 : order.externalReference;
 
         if (effectiveRef != null && !effectiveRef.isBlank()) {
-            Payment existing = findExistingPaymentByMethodAndReference("MERCADO_PAGO", effectiveRef);
+            Payment existing = findExistingPaymentByMethodAndReference(normalizedMethod, effectiveRef);
             if (existing != null) {
                 order.status = "PAID";
                 order.payment = existing;
@@ -115,7 +129,7 @@ public class PaymentService {
         payment.registeredBy = advisor;
         payment.paidAt = paidOn;
         payment.amount = amount;
-        payment.method = "MERCADO_PAGO";
+        payment.method = normalizedMethod;
         payment.reference = effectiveRef;
 
         Payment savedPayment = paymentRepository.save(payment);
@@ -135,6 +149,7 @@ public class PaymentService {
         Loan loan = loanRepository.findByIdForUpdate(installment.loan.id)
                 .orElseThrow(() -> new IllegalArgumentException("Préstamo no encontrado"));
 
+        ensureNoActiveMercadoPagoOrder(installment.id);
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
         LocalDate paidOn = LoanCalendar.todayInLima();
@@ -212,6 +227,7 @@ public class PaymentService {
         Loan loan = loanRepository.findByIdForUpdate(installment.loan.id)
                 .orElseThrow(() -> new IllegalArgumentException("Préstamo no encontrado"));
 
+        ensureNoActiveMercadoPagoOrder(installment.id);
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
         LocalDate paidOn = LoanCalendar.todayInLima();
@@ -305,6 +321,20 @@ public class PaymentService {
         }
         return paymentRepository.findFirstByMethodIgnoreCaseAndReferenceIgnoreCase(method, reference)
                 .orElse(null);
+    }
+
+    private void ensureNoActiveMercadoPagoOrder(Long installmentId) {
+        boolean hasActiveOrder = mercadoPagoOrderRepository
+                .findFirstByInstallment_IdAndStatusInOrderByCreatedAtDesc(
+                        installmentId,
+                        List.of("CREATING", "PENDING", "PROCESSING", "CANCELING")
+                )
+                .isPresent();
+        if (hasActiveOrder) {
+            throw new PaymentConflictException(
+                    "Esta cuota tiene un pago digital en proceso. Consulta o concilia esa orden antes de registrar efectivo o transferencia."
+            );
+        }
     }
 
     private void validateAdvisorAndAgency(AppUser user, Loan loan) {

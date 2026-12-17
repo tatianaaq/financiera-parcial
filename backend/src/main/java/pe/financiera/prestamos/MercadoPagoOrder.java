@@ -46,6 +46,9 @@ class MercadoPagoOrder {
     @Column(nullable = false, length = 3)
     String currency = "PEN";
 
+    @Column(name = "payment_method", nullable = false, length = 20)
+    String paymentMethod = "MERCADO_PAGO";
+
     @Column(nullable = false, length = 20)
     String status = "CREATING";
 

@@ -8,11 +8,14 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.net.URLEncoder;
+import java.time.Instant;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -47,7 +50,12 @@ class MercadoPagoClient {
             @Value("${mercadopago.api-base-url:https://api.mercadopago.com}") String apiBaseUrl,
             @Value("${mercadopago.webhook-secret:}") String webhookSecret
     ) {
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        // Limita el tiempo de una solicitud de creación para que una orden local
+        // no permanezca indefinidamente en CREATING por una conexión colgada.
+        requestFactory.setConnectTimeout(10_000);
+        requestFactory.setReadTimeout(30_000);
+        this.restTemplate = new RestTemplate(requestFactory);
         this.objectMapper = objectMapper;
         this.accessToken = accessToken;
         this.apiBaseUrl = apiBaseUrl;
@@ -161,6 +169,97 @@ class MercadoPagoClient {
         }
 
         return new MercadoPagoOrderResult(id, checkoutUrl);
+    }
+
+
+    /**
+     * Crea y procesa sincrónicamente una orden de Yape (Checkout API / Orders).
+     * El token Yape llega desde MercadoPago.js y es de un solo uso.
+     */
+    JsonNode createYapeOrder(
+            String externalReference,
+            BigDecimal amount,
+            String payerEmail,
+            String phoneNumber,
+            String yapeToken,
+            String idempotencyKey
+    ) {
+        HttpHeaders headers = authHeaders();
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new IllegalArgumentException("La clave de idempotencia es obligatoria.");
+        }
+        headers.set("X-Idempotency-Key", idempotencyKey);
+
+        String formattedAmount = amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+
+        Map<String, Object> payer = new LinkedHashMap<>();
+        payer.put("email", payerEmail);
+        payer.put("entity_type", "individual");
+        payer.put("phone", Map.of(
+                "area_code", "51",
+                "number", phoneNumber
+        ));
+
+        Map<String, Object> paymentMethod = Map.of(
+                "id", "yape",
+                "type", "debit_card",
+                "token", yapeToken
+        );
+        Map<String, Object> payment = Map.of(
+                "amount", formattedAmount,
+                "payment_method", paymentMethod
+        );
+        Map<String, Object> transactions = Map.of(
+                "payments", List.of(payment)
+        );
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("type", "online");
+        body.put("external_reference", externalReference);
+        body.put("processing_mode", "automatic");
+        body.put("total_amount", formattedAmount);
+        body.put("payer", payer);
+        body.put("transactions", transactions);
+
+        HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+        String url = normalizedBaseUrl() + "/v1/orders";
+        ResponseEntity<String> response = restTemplate.exchange(
+                url, HttpMethod.POST, entity, String.class
+        );
+        return parseJson(response.getBody());
+    }
+
+    /**
+     * Recupera una orden si el POST tuvo un timeout después de que Mercado Pago
+     * pudo haberla creado. La búsqueda oficial requiere begin_date y end_date.
+     */
+    JsonNode findOrderByExternalReference(String externalReference, Instant createdAt) {
+        Instant now = Instant.now();
+        // Orders API exige begin_date/end_date y limita el intervalo a 30 días.
+        // Se consulta una ventana acotada alrededor de la creación original para
+        // poder recuperar incluso órdenes antiguas que quedaron sin ID local.
+        Instant begin = (createdAt == null ? now.minusSeconds(300) : createdAt.minusSeconds(300));
+        Instant end = (createdAt == null ? now : createdAt.plusSeconds(86_400));
+        if (end.isAfter(now)) end = now;
+        if (begin.isAfter(end)) begin = end.minusSeconds(300);
+        String url = normalizedBaseUrl() + "/v1/orders"
+                + "?begin_date=" + URLEncoder.encode(begin.toString(), StandardCharsets.UTF_8)
+                + "&end_date=" + URLEncoder.encode(end.toString(), StandardCharsets.UTF_8)
+                + "&external_reference=" + URLEncoder.encode(externalReference, StandardCharsets.UTF_8)
+                + "&type=online&page=1&page_size=20";
+
+        ResponseEntity<String> response = restTemplate.exchange(
+                url, HttpMethod.GET, new HttpEntity<Void>(authHeaders()), String.class
+        );
+        JsonNode data = parseJson(response.getBody()).path("data");
+        if (data.isArray()) {
+            for (JsonNode candidate : data) {
+                if (externalReference.equals(candidate.path("external_reference").asText(""))) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
     }
 
     JsonNode getOrder(String orderId) {

@@ -5,6 +5,8 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.time.Instant;
+import java.time.Duration;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +35,22 @@ record MercadoPagoOrderStatusResponse(
         BigDecimal amount,
         String message
 ) {}
+
+record MercadoPagoYapePaymentResponse(
+        Long orderId,
+        Long loanId,
+        Long installmentId,
+        BigDecimal amount,
+        String status,
+        boolean approved,
+        String message
+) {}
+
+class MercadoPagoPaymentRejectedException extends RuntimeException {
+    MercadoPagoPaymentRejectedException(String message) {
+        super(message);
+    }
+}
 
 class MercadoPagoOrderConflictException extends RuntimeException {
     MercadoPagoOrderConflictException(String message) {
@@ -71,6 +89,448 @@ class MercadoPagoService {
         this.mercadoPagoClient = mercadoPagoClient;
         this.paymentService = paymentService;
         this.transactions = new TransactionTemplate(transactionManager);
+    }
+
+
+    /**
+     * Cobra con Yape mediante Checkout API / Orders en modo automático.
+     * El monto de pago completo siempre se vuelve a calcular en el backend.
+     */
+    MercadoPagoYapePaymentResponse createYapePayment(
+            Long installmentId,
+            Boolean partial,
+            BigDecimal requestedPartialAmount,
+            String payerEmail,
+            String phoneNumber,
+            String yapeToken,
+            AppUser actor
+    ) {
+        mercadoPagoClient.requireAccessToken();
+
+        String normalizedEmail = payerEmail == null ? "" : payerEmail.trim();
+        String normalizedPhone = phoneNumber == null ? "" : phoneNumber.replaceAll("\\D", "");
+        if (!normalizedPhone.matches("\\d{9}")) {
+            throw new IllegalArgumentException("El celular asociado a Yape debe tener exactamente 9 dígitos.");
+        }
+        if (yapeToken == null || yapeToken.isBlank()) {
+            throw new IllegalArgumentException("No se pudo generar el token seguro de Yape. Solicita un nuevo código.");
+        }
+        if (partial == null) {
+            throw new IllegalArgumentException("Indica si el pago es completo o parcial.");
+        }
+
+        YapePreparation preparation = transactions.execute(status ->
+                prepareYapeOrder(
+                        installmentId, partial, requestedPartialAmount,
+                        normalizedEmail, normalizedPhone, actor
+                )
+        );
+        if (preparation == null) {
+            throw new IllegalStateException("No se pudo preparar el pago con Yape.");
+        }
+
+        if (preparation.previousOrderToCancel() != null) {
+            // Si existe un QR antiguo pendiente, se cancela en Mercado Pago
+            // antes de abrir una orden Yape para la misma cuota.
+            cancelPreviousOrder(preparation.previousOrderToCancel());
+            return createYapePayment(
+                    installmentId, partial, requestedPartialAmount,
+                    normalizedEmail, normalizedPhone, yapeToken, actor
+            );
+        }
+
+        PreparedYapeOrder prepared = preparation.yapeOrder();
+        if (prepared.existing()) {
+            JsonNode existingRemote = null;
+            boolean lookupSucceeded = false;
+            try {
+                if (prepared.mercadoPagoOrderId() != null && !prepared.mercadoPagoOrderId().isBlank()) {
+                    existingRemote = mercadoPagoClient.getOrder(prepared.mercadoPagoOrderId());
+                } else {
+                    existingRemote = mercadoPagoClient.findOrderByExternalReference(
+                            prepared.externalReference(), prepared.createdAt()
+                    );
+                }
+                lookupSucceeded = true;
+            } catch (RestClientException e) {
+                log.warn("No se pudo reconciliar una orden Yape existente: local_order_id={}, error={}",
+                        prepared.orderId(), e.getClass().getSimpleName());
+            }
+            if (existingRemote == null || existingRemote.isMissingNode() || existingRemote.isNull()) {
+                // Solo liberar si la búsqueda al proveedor respondió correctamente,
+                // no encontró la referencia y ya venció el margen de creación.
+                if (lookupSucceeded && markUnresolvedOrderFailed(prepared.orderId())) {
+                    return yapeResponse(prepared, "FAILED", false,
+                            "No se encontró la orden anterior en Mercado Pago. El intento quedó cerrado; solicita un nuevo código Yape para volver a pagar.");
+                }
+                return yapeResponse(prepared, "CREATING", false,
+                        "Hay un intento Yape anterior que todavía se está verificando. No vuelvas a enviar el pago; consulta su estado en unos momentos.");
+            }
+            return finishYapeOrder(prepared, existingRemote);
+        }
+
+        JsonNode remoteOrder;
+        try {
+            remoteOrder = mercadoPagoClient.createYapeOrder(
+                    prepared.externalReference(),
+                    prepared.amount(),
+                    prepared.payerEmail(),
+                    prepared.phoneNumber(),
+                    yapeToken,
+                    prepared.idempotencyKey()
+            );
+        } catch (RestClientResponseException e) {
+            int providerStatus = e.getStatusCode().value();
+            String providerCode = mercadoPagoClient.checkoutErrorCode(e);
+            String requestId = e.getResponseHeaders() != null
+                    ? e.getResponseHeaders().getFirst("x-request-id") : null;
+            log.warn("Mercado Pago respondió al intento Yape: http_status={}, code={}, request_id={}",
+                    providerStatus, providerCode, requestId);
+
+            // Antes de dar por fallido el intento, buscar si Mercado Pago llegó
+            // a crear la order. Esto evita un segundo cobro tras un timeout/proxy.
+            JsonNode recovered = findRemoteYapeOrder(prepared);
+            if (recovered != null) {
+                return finishYapeOrder(prepared, recovered);
+            }
+
+            if (providerStatus >= 400 && providerStatus < 500) {
+                markYapeOrderFailed(prepared.orderId());
+                if (providerStatus == 401 || providerStatus == 403) {
+                    throw new MercadoPagoCheckoutException(
+                            "Mercado Pago rechazó las credenciales del backend. Revisa el Access Token configurado en Render."
+                    );
+                }
+                if (providerStatus == 429) {
+                    throw new MercadoPagoPaymentRejectedException(
+                            "Mercado Pago recibió demasiados intentos. Espera antes de solicitar un nuevo código Yape."
+                    );
+                }
+                throw new MercadoPagoPaymentRejectedException(
+                        "Yape no aprobó el intento. Verifica el celular y el código de aprobación, solicita un OTP nuevo y vuelve a intentar."
+                );
+            }
+
+            // Un 5xx puede ocurrir después de que el proveedor haya procesado
+            // la solicitud. Se conserva CREATING para impedir duplicados.
+            return yapeResponse(prepared, "CREATING", false,
+                    "No se pudo confirmar la respuesta de Mercado Pago. El intento quedó en verificación para evitar un cobro duplicado. Consulta su estado antes de volver a intentar.");
+        } catch (RestClientException e) {
+            log.warn("No se pudo confirmar la respuesta de la orden Yape: local_order_id={}, error={}",
+                    prepared.orderId(), e.getClass().getSimpleName());
+            JsonNode recovered = findRemoteYapeOrder(prepared);
+            if (recovered != null) {
+                return finishYapeOrder(prepared, recovered);
+            }
+            return yapeResponse(prepared, "CREATING", false,
+                    "La conexión se interrumpió durante el cobro. El intento quedó en verificación para evitar duplicados. Consulta su estado antes de volver a intentar.");
+        }
+
+        return finishYapeOrder(prepared, remoteOrder);
+    }
+
+    private YapePreparation prepareYapeOrder(
+            Long installmentId,
+            Boolean partial,
+            BigDecimal requestedPartialAmount,
+            String payerEmail,
+            String phoneNumber,
+            AppUser actor
+    ) {
+        if (!isAdvisor(actor) || !actor.enabled) {
+            throw new AccessDeniedException("Solo un asesor habilitado puede registrar pagos con Yape.");
+        }
+        if (actor.agency == null || !actor.agency.enabled) {
+            throw new AccessDeniedException("El asesor no tiene una sucursal habilitada.");
+        }
+
+        Installment installment = installments.findByIdForUpdate(installmentId)
+                .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada."));
+        Loan loan = installment.loan;
+
+        if (!isLoanPayable(LoanCollectionStatus.forLoan(
+                loan, installments.findByLoanIdOrderByNumber(loan.id), LoanCalendar.todayInLima()))) {
+            throw new IllegalArgumentException("El préstamo no admite nuevos pagos por su estado actual.");
+        }
+        if (loan.agency == null || !loan.agency.enabled) {
+            throw new AccessDeniedException("La sede propietaria del préstamo no está habilitada.");
+        }
+
+        // Se conserva la regla de prioridad incluso cuando el asesor cobra
+        // un préstamo que pertenece a otra sucursal.
+        paymentService.validateInstallmentPriority(installment, LoanCalendar.todayInLima());
+
+        BigDecimal balance = installment.outstandingOn(LoanCalendar.todayInLima())
+                .setScale(2, RoundingMode.HALF_UP);
+        if (balance.signum() <= 0) {
+            throw new IllegalArgumentException("Esta cuota ya se encuentra pagada.");
+        }
+
+        BigDecimal amount;
+        if (Boolean.TRUE.equals(partial)) {
+            if (requestedPartialAmount == null) {
+                throw new IllegalArgumentException("Ingresa el importe del abono parcial.");
+            }
+            if (requestedPartialAmount.stripTrailingZeros().scale() > 2) {
+                throw new IllegalArgumentException("El importe debe tener como máximo dos decimales.");
+            }
+            amount = requestedPartialAmount.setScale(2, RoundingMode.UNNECESSARY);
+        } else {
+            // El pago completo se calcula aquí, nunca se confía en el importe del navegador.
+            amount = balance;
+        }
+
+        if (amount.signum() <= 0) {
+            throw new IllegalArgumentException("El importe debe ser mayor que cero.");
+        }
+        if (amount.compareTo(balance) > 0) {
+            throw new IllegalArgumentException("El abono no puede superar el saldo pendiente de la cuota.");
+        }
+        if (amount.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("El importe debe tener como máximo dos decimales.");
+        }
+
+        if (orders.existsByInstallment_IdAndStatusAndPaymentIsNull(installment.id, "PAID")) {
+            throw new MercadoPagoOrderConflictException(
+                    "Mercado Pago ya procesó un pago de esta cuota. Verifica su conciliación antes de intentar otro."
+            );
+        }
+
+        var existing = orders.findFirstByInstallment_IdAndStatusInOrderByCreatedAtDesc(
+                installment.id, ACTIVE_STATUSES
+        );
+        if (existing.isPresent()) {
+            MercadoPagoOrder previous = existing.get();
+            if (previous.payment != null || "PAID".equalsIgnoreCase(previous.status)) {
+                throw new MercadoPagoOrderConflictException(
+                        "La cuota ya tiene un pago digital confirmado."
+                );
+            }
+
+            if ("YAPE".equalsIgnoreCase(previous.paymentMethod)) {
+                if (previous.amount.compareTo(amount) != 0) {
+                    throw new MercadoPagoOrderConflictException(
+                            "Existe un intento Yape anterior en verificación con otro importe. Consulta su estado antes de crear otro cobro."
+                    );
+                }
+                return new YapePreparation(
+                        new PreparedYapeOrder(
+                                previous.id, loan.id, installment.id, previous.amount,
+                                previous.payerEmail, phoneNumber, previous.externalReference,
+                                previous.idempotencyKey, previous.status, previous.mercadoPagoOrderId,
+                                previous.createdAt, true
+                        ),
+                        null
+                );
+            }
+
+            // Si la orden antigua no alcanzó a guardar el ID remoto, se intenta
+            // recuperar por external_reference antes de bloquear indefinidamente.
+            // La búsqueda/cancelación se realiza fuera de la transacción.
+            return new YapePreparation(null, preparedForCancellation(previous));
+        }
+
+        String externalReference = "yape_" + UUID.randomUUID().toString().replace("-", "");
+        String idempotencyKey = MercadoPagoClient.newIdempotencyKey();
+
+        MercadoPagoOrder order = new MercadoPagoOrder();
+        order.loan = loan;
+        order.installment = installment;
+        order.createdBy = actor;
+        order.externalReference = externalReference;
+        order.idempotencyKey = idempotencyKey;
+        order.amount = amount;
+        order.payerEmail = payerEmail;
+        order.paymentMethod = "YAPE";
+        order.currency = "PEN";
+        order.status = "CREATING";
+        orders.saveAndFlush(order);
+
+        return new YapePreparation(
+                new PreparedYapeOrder(
+                        order.id, loan.id, installment.id, amount, payerEmail, phoneNumber,
+                        externalReference, idempotencyKey, "CREATING", null, order.createdAt, false
+                ),
+                null
+        );
+    }
+
+    private JsonNode findRemoteYapeOrder(PreparedYapeOrder prepared) {
+        return mercadoPagoClient.findOrderByExternalReference(
+                prepared.externalReference(), prepared.createdAt()
+        );
+    }
+
+    private MercadoPagoYapePaymentResponse finishYapeOrder(
+            PreparedYapeOrder prepared,
+            JsonNode remoteOrder
+    ) {
+        String remoteId = remoteOrder.path("id").asText("");
+        String remoteReference = remoteOrder.path("external_reference").asText("");
+        if (remoteId.isBlank() || !prepared.externalReference().equals(remoteReference)) {
+            throw new MercadoPagoOrderConflictException(
+                    "La respuesta de Mercado Pago no coincide con la referencia de este pago. El intento quedó sin conciliar."
+            );
+        }
+
+        BigDecimal expected = prepared.amount().setScale(2, RoundingMode.HALF_UP);
+        boolean approved = isYapeAccredited(remoteOrder, expected);
+        boolean rejected = isYapeRejected(remoteOrder);
+
+        String nextStatus = approved ? "PROCESSING" : rejected ? "FAILED" : "PROCESSING";
+        transactions.executeWithoutResult(status -> {
+            MercadoPagoOrder order = orders.findByIdForUpdate(prepared.orderId())
+                    .orElseThrow(() -> new IllegalArgumentException("Orden local de Yape no encontrada."));
+            if (order.payment != null) return;
+            if (!prepared.externalReference().equals(order.externalReference)
+                    || order.amount.compareTo(expected) != 0
+                    || !"YAPE".equalsIgnoreCase(order.paymentMethod)) {
+                throw new IllegalStateException("La orden local no coincide con el cobro Yape.");
+            }
+            if (order.mercadoPagoOrderId != null && !order.mercadoPagoOrderId.equals(remoteId)) {
+                throw new IllegalStateException("La orden remota ya está asociada a otro identificador.");
+            }
+            order.mercadoPagoOrderId = remoteId;
+            order.status = approved ? "PROCESSING" : nextStatus;
+            orders.save(order);
+        });
+
+        if (approved) {
+            transactions.executeWithoutResult(status -> {
+                MercadoPagoOrder order = orders.findByIdForUpdate(prepared.orderId())
+                        .orElseThrow(() -> new IllegalArgumentException("Orden local de Yape no encontrada."));
+                if (order.payment == null) {
+                    paymentService.processApprovedMercadoPagoOrder(
+                            order, expected, remoteId, "YAPE"
+                    );
+                }
+                order.status = "PAID";
+                orders.save(order);
+            });
+            return yapeResponse(prepared, "PAID", true,
+                    "Yape acreditó el pago y el cronograma fue actualizado.");
+        }
+
+        if (rejected) {
+            transactions.executeWithoutResult(status -> {
+                MercadoPagoOrder order = orders.findByIdForUpdate(prepared.orderId())
+                        .orElseThrow(() -> new IllegalArgumentException("Orden local de Yape no encontrada."));
+                if (order.payment == null) {
+                    order.status = "FAILED";
+                    orders.save(order);
+                }
+            });
+            return yapeResponse(prepared, "FAILED", false, yapeRejectionMessage(remoteOrder));
+        }
+
+        return yapeResponse(prepared, "PROCESSING", false,
+                "Mercado Pago todavía no devuelve una acreditación definitiva. Consulta el estado antes de volver a intentar.");
+    }
+
+    private boolean isYapeAccredited(JsonNode order, BigDecimal expectedAmount) {
+        if (!"processed".equalsIgnoreCase(order.path("status").asText(""))
+                || !"accredited".equalsIgnoreCase(order.path("status_detail").asText(""))
+                || !"PEN".equalsIgnoreCase(order.path("currency").asText(""))) {
+            return false;
+        }
+
+        BigDecimal totalAmount = decimalOrNull(order.path("total_amount").asText(""));
+        BigDecimal totalPaid = decimalOrNull(order.path("total_paid_amount").asText(""));
+        if (!equalsMoney(totalAmount, expectedAmount) || !equalsMoney(totalPaid, expectedAmount)) {
+            return false;
+        }
+
+        JsonNode payments = order.path("transactions").path("payments");
+        if (!payments.isArray() || payments.isEmpty()) return false;
+
+        for (JsonNode payment : payments) {
+            JsonNode method = payment.path("payment_method");
+            BigDecimal paymentAmount = decimalOrNull(payment.path("amount").asText(""));
+            BigDecimal paidAmount = decimalOrNull(payment.path("paid_amount").asText(""));
+            if ("processed".equalsIgnoreCase(payment.path("status").asText(""))
+                    && "accredited".equalsIgnoreCase(payment.path("status_detail").asText(""))
+                    && "yape".equalsIgnoreCase(method.path("id").asText(""))
+                    && "debit_card".equalsIgnoreCase(method.path("type").asText(""))
+                    && equalsMoney(paymentAmount, expectedAmount)
+                    && equalsMoney(paidAmount, expectedAmount)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isYapeRejected(JsonNode order) {
+        if (List.of("failed", "rejected", "canceled", "cancelled")
+                .contains(order.path("status").asText("").toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        JsonNode payments = order.path("transactions").path("payments");
+        if (payments.isArray()) {
+            for (JsonNode payment : payments) {
+                if ("failed".equalsIgnoreCase(payment.path("status").asText(""))
+                        || "rejected".equalsIgnoreCase(payment.path("status").asText(""))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String yapeRejectionMessage(JsonNode order) {
+        JsonNode payments = order.path("transactions").path("payments");
+        String detail = payments.isArray() && !payments.isEmpty()
+                ? payments.get(0).path("status_detail").asText("")
+                : order.path("status_detail").asText("");
+        return switch (detail) {
+            case "insufficient_amount" ->
+                    "Yape rechazó el pago por fondos insuficientes.";
+            case "required_call_for_authorize" ->
+                    "Yape requiere autorización. Verifica el código de aprobación e intenta nuevamente.";
+            case "max_attempts_exceeded" ->
+                    "Se alcanzó el máximo de intentos. Espera antes de solicitar otro código.";
+            case "invalid_card_token", "bad_filled_card_data" ->
+                    "El código de aprobación o el celular no son válidos. Solicita un OTP nuevo.";
+            case "processing_error" ->
+                    "Yape no pudo procesar el pago. Inténtalo nuevamente con un código nuevo.";
+            default ->
+                    "Yape no aprobó el pago. Verifica el celular y solicita un nuevo código de aprobación.";
+        };
+    }
+
+    private BigDecimal decimalOrNull(String value) {
+        try {
+            return value == null || value.isBlank() ? null : new BigDecimal(value).setScale(2, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private boolean equalsMoney(BigDecimal value, BigDecimal expected) {
+        return value != null && expected != null
+                && value.setScale(2, RoundingMode.HALF_UP).compareTo(expected.setScale(2, RoundingMode.HALF_UP)) == 0;
+    }
+
+    private void markYapeOrderFailed(Long orderId) {
+        transactions.executeWithoutResult(status -> {
+            orders.findByIdForUpdate(orderId).ifPresent(order -> {
+                if (order.payment == null) {
+                    order.status = "FAILED";
+                    orders.save(order);
+                }
+            });
+        });
+    }
+
+    private MercadoPagoYapePaymentResponse yapeResponse(
+            PreparedYapeOrder prepared,
+            String status,
+            boolean approved,
+            String message
+    ) {
+        return new MercadoPagoYapePaymentResponse(
+                prepared.orderId(), prepared.loanId(), prepared.installmentId(),
+                prepared.amount(), status, approved, message
+        );
     }
 
     MercadoPagoCheckoutResponse createOrder(
@@ -369,7 +829,8 @@ class MercadoPagoService {
                         previous.id, loan.id, installment.id, previous.amount, previous.payerEmail,
                         previous.status, previous.checkoutUrl, previous.externalReference,
                         previous.idempotencyKey, titleFor(installment, loan),
-                        descriptionFor(installment, loan), false, previous.mercadoPagoOrderId
+                        descriptionFor(installment, loan), false, previous.mercadoPagoOrderId,
+                        previous.createdAt
                 );
             }
         }
@@ -391,7 +852,7 @@ class MercadoPagoService {
         return new PreparedOrder(
                 order.id, loan.id, installment.id, amount, payerEmail, order.status, null,
                 externalReference, idempotencyKey, titleFor(installment, loan),
-                descriptionFor(installment, loan), false, null
+                descriptionFor(installment, loan), false, null, order.createdAt
         );
     }
 
@@ -401,32 +862,54 @@ class MercadoPagoService {
                 order.status, order.checkoutUrl, order.externalReference,
                 order.idempotencyKey, titleFor(order.installment, order.loan),
                 descriptionFor(order.installment, order.loan), true,
-                order.mercadoPagoOrderId
+                order.mercadoPagoOrderId, order.createdAt
         );
     }
 
     private void cancelPreviousOrder(PreparedOrder prepared) {
+        String remoteOrderId = prepared.mercadoPagoOrderId();
         JsonNode remote;
+
         try {
-            remote = mercadoPagoClient.getOrder(prepared.mercadoPagoOrderId());
+            if (remoteOrderId == null || remoteOrderId.isBlank()) {
+                remote = mercadoPagoClient.findOrderByExternalReference(
+                        prepared.externalReference(), prepared.createdAt()
+                );
+                if (remote == null || remote.isNull() || remote.isMissingNode()) {
+                    if (markUnresolvedOrderFailed(prepared.orderId())) {
+                        log.warn("Orden local sin orden remota; se liberó tras búsqueda exacta sin resultados: local_order_id={}",
+                                prepared.orderId());
+                        return;
+                    }
+                    throw new MercadoPagoOrderConflictException(
+                            "La orden anterior todavía se está creando o verificando. Espera unos minutos y vuelve a consultar; no se generó otro cobro."
+                    );
+                }
+
+                remoteOrderId = validateAndAttachRemoteOrder(prepared, remote);
+            } else {
+                remote = mercadoPagoClient.getOrder(remoteOrderId);
+                validateRemoteOrder(prepared, remote);
+            }
         } catch (RestClientException e) {
             throw new IllegalStateException(
-                    "No se pudo consultar la orden anterior en Mercado Pago. No se generó otro QR.", e
+                    "No se pudo consultar la orden anterior en Mercado Pago. No se generó otro cobro.", e
             );
         }
 
-        String remoteStatus = remote.path("status").asText("").toLowerCase();
+        final String resolvedRemoteOrderId = remoteOrderId;
+        String remoteStatus = remote.path("status").asText("").toLowerCase(Locale.ROOT);
         switch (remoteStatus) {
             case "created", "action_required" -> {
                 JsonNode canceled;
                 try {
                     canceled = mercadoPagoClient.cancelOrder(
-                            prepared.mercadoPagoOrderId(),
+                            resolvedRemoteOrderId,
                             MercadoPagoClient.cancellationIdempotencyKey(prepared.externalReference())
                     );
                 } catch (RestClientException e) {
                     throw new IllegalStateException(
-                            "Mercado Pago no pudo cancelar la orden anterior. No se generó otro QR.", e
+                            "Mercado Pago no pudo cancelar la orden anterior. No se generó otro cobro.", e
                     );
                 }
                 if (!"canceled".equalsIgnoreCase(canceled.path("status").asText())) {
@@ -436,30 +919,117 @@ class MercadoPagoService {
                 }
                 updateLocalOrderStatus(prepared.orderId(), "CANCELED");
             }
-            case "canceled" -> updateLocalOrderStatus(prepared.orderId(), "CANCELED");
+            case "canceled", "cancelled" -> updateLocalOrderStatus(prepared.orderId(), "CANCELED");
             case "expired" -> updateLocalOrderStatus(prepared.orderId(), "EXPIRED");
-            case "failed" -> updateLocalOrderStatus(prepared.orderId(), "FAILED");
-            case "processed" -> {
-                updateLocalOrderStatus(prepared.orderId(), "PAID");
+            case "failed", "rejected" -> updateLocalOrderStatus(prepared.orderId(), "FAILED");
+            case "processed", "paid", "approved" -> {
+                boolean accredited = "accredited".equalsIgnoreCase(
+                        remote.path("status_detail").asText("")
+                );
+                BigDecimal paidAmount = decimalOrNull(
+                        remote.path("total_paid_amount").asText("")
+                );
+                boolean validCurrency = "PEN".equalsIgnoreCase(
+                        remote.path("currency").asText(remote.path("currency_id").asText(""))
+                );
+                if (accredited && validCurrency && equalsMoney(paidAmount, prepared.amount())) {
+                    transactions.executeWithoutResult(status -> {
+                        MercadoPagoOrder order = orders.findByIdForUpdate(prepared.orderId())
+                                .orElseThrow(() -> new IllegalArgumentException("Orden local no encontrada."));
+                        if (order.payment == null) {
+                            paymentService.processApprovedMercadoPagoOrder(
+                                    order, paidAmount, resolvedRemoteOrderId, "MERCADO_PAGO"
+                            );
+                        }
+                        order.status = "PAID";
+                        orders.save(order);
+                    });
+                    throw new MercadoPagoOrderConflictException(
+                            "La orden anterior ya fue acreditada y registrada. No se creó otro cobro."
+                    );
+                }
+                updateLocalOrderStatus(prepared.orderId(), "PROCESSING");
                 throw new MercadoPagoOrderConflictException(
-                        "La orden anterior ya fue procesada por Mercado Pago. Espera la sincronización del pago antes de generar otro QR."
+                        "Mercado Pago ya procesó la orden anterior, pero aún no se pudo validar su acreditación. No se creó otro cobro."
                 );
             }
             case "processing" -> {
                 updateLocalOrderStatus(prepared.orderId(), "PROCESSING");
                 throw new MercadoPagoOrderConflictException(
-                        "El pago anterior todavía está en proceso. No se puede generar otro QR para esta cuota."
+                        "El pago anterior todavía está en proceso. No se puede generar otro cobro para esta cuota."
                 );
             }
             default -> {
-                // Estados no reconocidos se mantienen bloqueados para no arriesgar
-                // un segundo cobro. Se revisarán al completar el webhook.
                 updateLocalOrderStatus(prepared.orderId(), "PROCESSING");
                 throw new MercadoPagoOrderConflictException(
-                        "La orden anterior tiene un estado que todavía no puede reemplazarse. No se generó otro QR."
+                        "La orden anterior tiene un estado que todavía no puede reemplazarse. No se generó otro cobro hasta verificar el resultado."
                 );
             }
         }
+    }
+
+    private static final Duration ORDER_CREATION_GRACE = Duration.ofMinutes(3);
+
+    private boolean markUnresolvedOrderFailed(Long orderId) {
+        Boolean released = transactions.execute(status -> {
+            MercadoPagoOrder order = orders.findByIdForUpdate(orderId).orElse(null);
+            if (order == null || order.payment != null
+                    || (order.mercadoPagoOrderId != null && !order.mercadoPagoOrderId.isBlank())
+                    || !ACTIVE_STATUSES.contains(order.status)
+                    || order.createdAt == null
+                    || order.createdAt.isAfter(Instant.now().minus(ORDER_CREATION_GRACE))) {
+                return false;
+            }
+            order.status = "FAILED";
+            orders.save(order);
+            return true;
+        });
+        return Boolean.TRUE.equals(released);
+    }
+
+    private String validateAndAttachRemoteOrder(PreparedOrder prepared, JsonNode remote) {
+        validateRemoteOrder(prepared, remote);
+        String remoteId = remote.path("id").asText("");
+        transactions.executeWithoutResult(status -> {
+            MercadoPagoOrder order = orders.findByIdForUpdate(prepared.orderId())
+                    .orElseThrow(() -> new IllegalArgumentException("Orden local no encontrada."));
+            if (!prepared.externalReference().equals(order.externalReference)
+                    || order.amount.compareTo(prepared.amount()) != 0
+                    || (order.mercadoPagoOrderId != null && !order.mercadoPagoOrderId.equals(remoteId))) {
+                throw new MercadoPagoOrderConflictException(
+                        "La orden remota no coincide con la referencia local. Se mantiene bloqueada para revisión."
+                );
+            }
+            order.mercadoPagoOrderId = remoteId;
+            if ("CREATING".equals(order.status)) order.status = "PENDING";
+            orders.save(order);
+        });
+        return remoteId;
+    }
+
+    private void validateRemoteOrder(PreparedOrder prepared, JsonNode remote) {
+        String remoteId = remote.path("id").asText("");
+        String remoteReference = remote.path("external_reference").asText("");
+        BigDecimal remoteAmount = decimalOrNull(remote.path("total_amount").asText(""));
+        String currency = remote.path("currency").asText(remote.path("currency_id").asText(""));
+        if (remoteId.isBlank()
+                || !prepared.externalReference().equals(remoteReference)
+                || !equalsMoney(remoteAmount, prepared.amount())
+                || (!currency.isBlank() && !"PEN".equalsIgnoreCase(currency))) {
+            throw new MercadoPagoOrderConflictException(
+                    "La orden encontrada en Mercado Pago no coincide con la cuota e importe locales. Se mantiene bloqueada para revisión."
+            );
+        }
+    }
+
+    private PreparedOrder withRemoteOrderId(PreparedOrder prepared, String remoteOrderId) {
+        return new PreparedOrder(
+                prepared.orderId(), prepared.loanId(), prepared.installmentId(),
+                prepared.amount(), prepared.payerEmail(), prepared.status(),
+                prepared.checkoutUrl(), prepared.externalReference(), prepared.idempotencyKey(),
+                prepared.title(), prepared.description(), prepared.requiresCancellation(),
+                remoteOrderId, prepared.createdAt()
+        );
     }
 
     private void updateLocalOrderStatus(Long orderId, String newStatus) {
@@ -522,7 +1092,9 @@ class MercadoPagoService {
                     order.externalReference,
                     order.amount,
                     order.status,
-                    order.payment != null
+                    order.payment != null,
+                    order.paymentMethod,
+                    order.createdAt
             );
         });
 
@@ -534,11 +1106,84 @@ class MercadoPagoService {
                     "Pago confirmado por Mercado Pago.");
         }
         if (snapshot.mercadoPagoOrderId() == null || snapshot.mercadoPagoOrderId().isBlank()) {
-            return statusResponse(snapshot.orderId(), snapshot.localStatus(), false, snapshot.amount(),
-                    "La orden todavía se está creando. Espera unos segundos.");
+            String local = snapshot.localStatus() == null ? "" : snapshot.localStatus().toUpperCase(Locale.ROOT);
+            if (List.of("FAILED", "CANCELED", "EXPIRED").contains(local)) {
+                return statusResponse(snapshot.orderId(), local, false, snapshot.amount(),
+                        "El intento anterior ya está cerrado. Puedes generar un nuevo pago.");
+            }
         }
 
-        JsonNode remoteOrder = mercadoPagoClient.getOrder(snapshot.mercadoPagoOrderId());
+        if ("YAPE".equalsIgnoreCase(snapshot.paymentMethod())) {
+            JsonNode yapeOrder = null;
+            boolean lookupSucceeded = false;
+            try {
+                if (snapshot.mercadoPagoOrderId() != null && !snapshot.mercadoPagoOrderId().isBlank()) {
+                    yapeOrder = mercadoPagoClient.getOrder(snapshot.mercadoPagoOrderId());
+                } else {
+                    yapeOrder = mercadoPagoClient.findOrderByExternalReference(
+                            snapshot.externalReference(), snapshot.createdAt()
+                    );
+                }
+                lookupSucceeded = true;
+            } catch (RestClientException e) {
+                log.warn("No se pudo consultar el estado de Yape: local_order_id={}, error={}",
+                        orderId, e.getClass().getSimpleName());
+            }
+
+            if (yapeOrder == null || yapeOrder.isNull() || yapeOrder.isMissingNode()) {
+                if (lookupSucceeded && markUnresolvedOrderFailed(orderId)) {
+                    return statusResponse(snapshot.orderId(), "FAILED", false, snapshot.amount(),
+                            "No se encontró la orden en Mercado Pago. El intento quedó cerrado y puedes solicitar un nuevo OTP.");
+                }
+                return statusResponse(snapshot.orderId(), snapshot.localStatus(), false,
+                        snapshot.amount(),
+                        "El intento Yape continúa en verificación. No vuelvas a enviar el pago todavía.");
+            }
+
+            PreparedYapeOrder prepared = new PreparedYapeOrder(
+                    snapshot.orderId(), null, null, snapshot.amount(), null, null,
+                    snapshot.externalReference(), null, snapshot.localStatus(),
+                    snapshot.mercadoPagoOrderId(), snapshot.createdAt(), true
+            );
+            MercadoPagoYapePaymentResponse reconciled = finishYapeOrder(prepared, yapeOrder);
+            return statusResponse(
+                    reconciled.orderId(), reconciled.status(), reconciled.approved(),
+                    reconciled.amount(), reconciled.message()
+            );
+        }
+
+        JsonNode remoteOrder;
+        if (snapshot.mercadoPagoOrderId() == null || snapshot.mercadoPagoOrderId().isBlank()) {
+            try {
+                remoteOrder = mercadoPagoClient.findOrderByExternalReference(
+                        snapshot.externalReference(), snapshot.createdAt()
+                );
+            } catch (RestClientException e) {
+                log.warn("No se pudo buscar la orden anterior: local_order_id={}, error={}",
+                        orderId, e.getClass().getSimpleName());
+                return statusResponse(snapshot.orderId(), snapshot.localStatus(), false, snapshot.amount(),
+                        "No se pudo consultar Mercado Pago. La orden sigue bloqueada para evitar duplicados.");
+            }
+            if (remoteOrder == null || remoteOrder.isNull() || remoteOrder.isMissingNode()) {
+                if (markUnresolvedOrderFailed(orderId)) {
+                    return statusResponse(snapshot.orderId(), "FAILED", false, snapshot.amount(),
+                            "No se encontró la orden en Mercado Pago. El intento quedó cerrado y puedes volver a intentar.");
+                }
+                return statusResponse(snapshot.orderId(), snapshot.localStatus(), false, snapshot.amount(),
+                        "La orden todavía se está creando. Espera unos minutos y vuelve a consultar.");
+            }
+            PreparedOrder prepared = new PreparedOrder(
+                    snapshot.orderId(), null, null, snapshot.amount(), null, snapshot.localStatus(),
+                    null, snapshot.externalReference(), null, "", "", false, null, snapshot.createdAt()
+            );
+            String recoveredId = validateAndAttachRemoteOrder(prepared, remoteOrder);
+            snapshot = new OrderStatusSnapshot(
+                    snapshot.orderId(), recoveredId, snapshot.externalReference(), snapshot.amount(),
+                    snapshot.localStatus(), snapshot.paid(), snapshot.paymentMethod(), snapshot.createdAt()
+            );
+        } else {
+            remoteOrder = mercadoPagoClient.getOrder(snapshot.mercadoPagoOrderId());
+        }
         String remoteId = remoteOrder.path("id").asText("");
         String remoteReference = remoteOrder.path("external_reference").asText("");
         String remoteStatus = remoteOrder.path("status").asText("").toLowerCase();
@@ -573,7 +1218,12 @@ class MercadoPagoService {
             throw new IllegalStateException("La orden de Mercado Pago no está expresada en soles.");
         }
 
-        if ("approved".equals(remoteStatus) || "paid".equals(remoteStatus) || "processed".equals(remoteStatus)) {
+        String remoteStatusDetail = remoteOrder.path("status_detail").asText("");
+        BigDecimal remotePaidAmount = decimalOrNull(remoteOrder.path("total_paid_amount").asText(""));
+        boolean accredited = "processed".equals(remoteStatus)
+                && "accredited".equalsIgnoreCase(remoteStatusDetail)
+                && equalsMoney(remotePaidAmount, expectedAmount);
+        if (accredited) {
             String operationRef = remoteOrder.path("id").asText(snapshot.mercadoPagoOrderId());
             transactions.executeWithoutResult(status -> {
                 MercadoPagoOrder order = orders.findByIdForUpdate(orderId)
@@ -581,7 +1231,9 @@ class MercadoPagoService {
                 if (order.loan == null || order.loan.agency == null) {
                     throw new AccessDeniedException("No puedes registrar pagos de otra sucursal.");
                 }
-                paymentService.processApprovedMercadoPagoOrder(order, remoteAmount, operationRef);
+                paymentService.processApprovedMercadoPagoOrder(
+                        order, remotePaidAmount, operationRef, order.paymentMethod
+                );
                 order.status = "PAID";
                 orders.save(order);
             });
@@ -596,9 +1248,9 @@ class MercadoPagoService {
                 localStatus = "PENDING";
                 message = "El pago todavía está pendiente. Esperando confirmación de Mercado Pago.";
             }
-            case "processing" -> {
+            case "processing", "processed", "approved", "paid" -> {
                 localStatus = "PROCESSING";
-                message = "Mercado Pago está procesando el pago.";
+                message = "Mercado Pago aún no confirma la acreditación completa del pago.";
             }
             case "rejected", "failed" -> {
                 localStatus = "FAILED";
@@ -632,6 +1284,77 @@ class MercadoPagoService {
         return statusResponse(orderId, localStatus, false, expectedAmount, message);
     }
 
+    /**
+     * Revisa y resuelve de forma segura la orden activa de una cuota.
+     * Las órdenes Checkout Pro aún pagables se cancelan en Mercado Pago;
+     * las órdenes sin ID remoto solo se liberan tras una búsqueda exacta
+     * satisfactoria y un margen de creación vencido.
+     */
+    public MercadoPagoOrderStatusResponse reconcileActiveOrderForInstallment(
+            Long installmentId,
+            AppUser actor
+    ) {
+        if (!isAdvisor(actor) || !actor.enabled || actor.agency == null || !actor.agency.enabled) {
+            throw new AccessDeniedException("Solo un asesor habilitado puede revisar órdenes de pago.");
+        }
+
+        ActiveOrderSnapshot active = transactions.execute(status -> {
+            Installment installment = installments.findByIdForUpdate(installmentId)
+                    .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada."));
+            var existing = orders.findFirstByInstallment_IdAndStatusInOrderByCreatedAtDesc(
+                    installment.id, ACTIVE_STATUSES
+            );
+            if (existing.isEmpty()) return null;
+            MercadoPagoOrder order = existing.get();
+            return new ActiveOrderSnapshot(preparedForCancellation(order), order.paymentMethod);
+        });
+
+        if (active == null) {
+            return statusResponse(null, "NONE", false, null,
+                    "Esta cuota no tiene órdenes de Mercado Pago pendientes.");
+        }
+
+        PreparedOrder prepared = active.prepared();
+        if ("YAPE".equalsIgnoreCase(active.paymentMethod())) {
+            return getOrderStatus(prepared.orderId(), actor);
+        }
+
+        if (prepared.mercadoPagoOrderId() == null || prepared.mercadoPagoOrderId().isBlank()) {
+            final JsonNode remote;
+            try {
+                remote = mercadoPagoClient.findOrderByExternalReference(
+                        prepared.externalReference(), prepared.createdAt()
+                );
+            } catch (RestClientException e) {
+                log.warn("No se pudo reconciliar manualmente una orden sin ID remoto: local_order_id={}, error={}",
+                        prepared.orderId(), e.getClass().getSimpleName());
+                return statusResponse(prepared.orderId(), prepared.status(), false, prepared.amount(),
+                        "No se pudo consultar Mercado Pago. La orden se mantiene bloqueada para evitar duplicados.");
+            }
+
+            if (remote == null || remote.isNull() || remote.isMissingNode()) {
+                if (markUnresolvedOrderFailed(prepared.orderId())) {
+                    return statusResponse(prepared.orderId(), "FAILED", false, prepared.amount(),
+                            "Mercado Pago no encontró esta referencia después del tiempo de espera. El intento quedó cerrado y puedes volver a pagar.");
+                }
+                return statusResponse(prepared.orderId(), "CREATING", false, prepared.amount(),
+                        "La orden todavía está dentro del tiempo de creación. Espera unos minutos y vuelve a revisar.");
+            }
+
+            String recoveredId = validateAndAttachRemoteOrder(prepared, remote);
+            prepared = withRemoteOrderId(prepared, recoveredId);
+        }
+
+        try {
+            cancelPreviousOrder(prepared);
+        } catch (MercadoPagoOrderConflictException e) {
+            return getOrderStatus(prepared.orderId(), actor);
+        }
+        return getOrderStatus(prepared.orderId(), actor);
+    }
+
+    private record ActiveOrderSnapshot(PreparedOrder prepared, String paymentMethod) {}
+
     private MercadoPagoOrderStatusResponse statusResponse(
             Long orderId, String status, boolean paid, BigDecimal amount, String message
     ) {
@@ -644,7 +1367,9 @@ class MercadoPagoService {
             String externalReference,
             BigDecimal amount,
             String localStatus,
-            boolean paid
+            boolean paid,
+            String paymentMethod,
+            Instant createdAt
     ) {}
 
 public void processWebhookEvent(JsonNode payload) {
@@ -668,9 +1393,11 @@ public void processWebhookEvent(JsonNode payload) {
 
     String externalRef = remoteOrder.path("external_reference").asText("");
     String remoteId = remoteOrder.path("id").asText("");
-    String mpStatus = remoteOrder.path("status").asText("");
-    String statusDetail = remoteOrder.path("status_detail").asText("");
-    String currency = remoteOrder.path("currency_id").asText("");
+    String mpStatus = remoteOrder.path("status").asText("").toLowerCase(Locale.ROOT);
+    String statusDetail = remoteOrder.path("status_detail").asText("").toLowerCase(Locale.ROOT);
+    String currency = remoteOrder.path("currency").asText(
+            remoteOrder.path("currency_id").asText("")
+    );
 
     if (!resourceId.equals(remoteId) || externalRef.isBlank()) {
         throw new IllegalStateException(
@@ -741,34 +1468,27 @@ public void processWebhookEvent(JsonNode payload) {
 
         order.mercadoPagoOrderId = resourceId;
 
-        if ("processed".equals(mpStatus)
-                && "accredited".equals(statusDetail)) {
+        boolean yapeOrder = "YAPE".equalsIgnoreCase(order.paymentMethod);
+        boolean accredited = yapeOrder
+                ? isYapeAccredited(remoteOrder, order.amount)
+                : "processed".equals(mpStatus) && "accredited".equals(statusDetail);
 
-            BigDecimal paidAmount;
-
-            try {
-                paidAmount = new BigDecimal(
-                        remoteOrder.path("total_paid_amount").asText()
-                );
-            } catch (NumberFormatException e) {
-                throw new IllegalStateException(
-                        "Importe acreditado inválido.", e
-                );
-            }
-
-            if (paidAmount.compareTo(order.amount) != 0) {
-                throw new IllegalStateException(
-                        "El importe acreditado no coincide."
-                );
+        if (accredited) {
+            BigDecimal paidAmount = decimalOrNull(
+                    remoteOrder.path("total_paid_amount").asText("")
+            );
+            if (paidAmount == null || paidAmount.compareTo(order.amount) != 0) {
+                throw new IllegalStateException("El importe acreditado no coincide.");
             }
 
             paymentService.processApprovedMercadoPagoOrder(
                     order,
                     paidAmount,
-                    resourceId
+                    resourceId,
+                    yapeOrder ? "YAPE" : "MERCADO_PAGO"
             );
 
-        } else if ("failed".equals(mpStatus)) {
+        } else if ("failed".equals(mpStatus) || (yapeOrder && isYapeRejected(remoteOrder))) {
             order.status = "FAILED";
 
         } else if ("canceled".equals(mpStatus)) {
@@ -824,6 +1544,26 @@ public void processWebhookEvent(JsonNode payload) {
         );
     }
 
+    private record YapePreparation(
+            PreparedYapeOrder yapeOrder,
+            PreparedOrder previousOrderToCancel
+    ) {}
+
+    private record PreparedYapeOrder(
+            Long orderId,
+            Long loanId,
+            Long installmentId,
+            BigDecimal amount,
+            String payerEmail,
+            String phoneNumber,
+            String externalReference,
+            String idempotencyKey,
+            String status,
+            String mercadoPagoOrderId,
+            Instant createdAt,
+            boolean existing
+    ) {}
+
     private record PreparedOrder(
             Long orderId,
             Long loanId,
@@ -837,6 +1577,7 @@ public void processWebhookEvent(JsonNode payload) {
             String title,
             String description,
             boolean requiresCancellation,
-            String mercadoPagoOrderId
+            String mercadoPagoOrderId,
+            Instant createdAt
     ) {}
 }

@@ -1408,3 +1408,89 @@
     font-size: 16px;
     font-weight: 800;
 }
+
+
+/* Cuotas pagadas con fondo suave y tachado discreto. */
+.payments-installments-table tbody tr.payments-installment-row.paid > td,
+.payments-page-embedded .payments-installments-table tbody tr.payments-installment-row.paid > td {
+  background: #e5e7eb !important;
+  border-color: #c9cdd3;
+  color: #191c22 !important;
+  text-decoration-line: line-through;
+  text-decoration-color: #555b65;
+  text-decoration-thickness: 1px;
+}
+.payments-installments-table tbody tr.payments-installment-row.paid > td strong,
+.payments-page-embedded .payments-installments-table tbody tr.payments-installment-row.paid > td strong {
+  color: #191c22 !important;
+}
+.payments-installment-state.paid,
+.payments-page-embedded .payments-installment-state.paid {
+  background: #d3d7dd;
+  color: #191c22;
+}
+
+/* Alinear los encabezados numéricos con los importes. */
+.payments-installments-table thead th:nth-child(4),
+.payments-installments-table thead th:nth-child(5),
+.payments-installments-table thead th:nth-child(6) {
+  text-align: right;
+}
+.payments-installments-table th,
+.payments-installments-table td {
+  vertical-align: middle;
+}
+.payments-installments-table th:nth-child(4),
+.payments-installments-table th:nth-child(5),
+.payments-installments-table th:nth-child(6),
+.payments-installments-table td:nth-child(4),
+.payments-installments-table td:nth-child(5),
+.payments-installments-table td:nth-child(6) {
+  white-space: nowrap;
+}
+
+
+/* Resultado del cobro directo con Yape (sin QR ni redirección). */
+.payments-yape-result {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid #d7e4e0;
+  border-radius: 12px;
+  background: #f6faf8;
+}
+.payments-yape-result strong {
+  color: #174f42;
+  font-size: 14px;
+}
+.payments-yape-result p,
+.payments-yape-result small {
+  margin: 0;
+}
+.payments-yape-result small {
+  color: #63736e;
+  line-height: 1.45;
+}
+.payments-yape-result.is-approved {
+  border-color: #9bd2bd;
+  background: #edf8f2;
+}
+.payments-yape-result.is-pending {
+  border-color: #ead6a1;
+  background: #fffaf0;
+}
+.payments-yape-result.is-pending strong {
+  color: #795b17;
+}
+.payments-yape-result .payments-button {
+  justify-self: start;
+}
+
+.payments-yape-result.is-failed {
+  border-color: #e6b5b5;
+  background: #fff4f3;
+}
+.payments-yape-result.is-failed strong {
+  color: #9a2f2f;
+}

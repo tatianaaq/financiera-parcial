@@ -6,6 +6,8 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -33,6 +35,29 @@ record MercadoPagoCheckoutRequest(
 ) {}
 
 record ApiErrorResponse(String error) {}
+
+record MercadoPagoYapeRequest(
+        @NotNull(message = "Selecciona una cuota.")
+        Long installmentId,
+
+        @NotNull(message = "Indica si el pago es completo o parcial.")
+        Boolean partial,
+
+        @DecimalMin(value = "0.01", message = "El abono debe ser mayor que cero.")
+        BigDecimal amount,
+
+        @NotBlank(message = "Ingresa el correo del cliente.")
+        @Email(message = "Ingresa un correo válido.")
+        String payerEmail,
+
+        @NotBlank(message = "Ingresa el celular asociado a Yape.")
+        @Pattern(regexp = "\\d{9}", message = "El celular asociado a Yape debe tener exactamente 9 dígitos.")
+        String phoneNumber,
+
+        @NotBlank(message = "No se recibió el token seguro de Yape.")
+        @Size(max = 2048, message = "El token de Yape no tiene un formato válido.")
+        String yapeToken
+) {}
 
 @RestController
 @RequestMapping("/api/mercadopago")
@@ -72,6 +97,49 @@ class MercadoPagoController {
     }
 
     
+    @PostMapping("/yape")
+    @PreAuthorize("isAuthenticated()")
+    ResponseEntity<MercadoPagoYapePaymentResponse> createYapePayment(
+            @Valid @RequestBody MercadoPagoYapeRequest request,
+            Authentication authentication
+    ) {
+        if (authentication == null || authentication.getName() == null) {
+            throw new AccessDeniedException("Usuario no autenticado.");
+        }
+
+        AppUser actor = users.findByUsername(authentication.getName())
+                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado."));
+
+        MercadoPagoYapePaymentResponse result = mercadoPagoService.createYapePayment(
+                request.installmentId(),
+                request.partial(),
+                request.amount(),
+                request.payerEmail(),
+                request.phoneNumber(),
+                request.yapeToken(),
+                actor
+        );
+        return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/installments/{installmentId}/reconcile")
+    @PreAuthorize("isAuthenticated()")
+    ResponseEntity<MercadoPagoOrderStatusResponse> reconcileInstallmentOrder(
+            @PathVariable Long installmentId,
+            Authentication authentication
+    ) {
+        if (authentication == null || authentication.getName() == null) {
+            throw new AccessDeniedException("Usuario no autenticado.");
+        }
+
+        AppUser actor = users.findByUsername(authentication.getName())
+                .orElseThrow(() -> new IllegalArgumentException("Usuario no encontrado."));
+
+        return ResponseEntity.ok(
+                mercadoPagoService.reconcileActiveOrderForInstallment(installmentId, actor)
+        );
+    }
+
     @GetMapping("/orders/{orderId}/status")
     @PreAuthorize("isAuthenticated()")
     ResponseEntity<MercadoPagoOrderStatusResponse> getOrderStatus(
@@ -149,6 +217,12 @@ public ResponseEntity<Void> receiveWebhook(
     ResponseEntity<ApiErrorResponse> orderConflict(MercadoPagoOrderConflictException e) {
         String msg = e.getMessage() != null ? e.getMessage() : "Conflicto con una orden de Mercado Pago.";
         return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiErrorResponse(msg));
+    }
+
+    @ExceptionHandler(MercadoPagoPaymentRejectedException.class)
+    ResponseEntity<ApiErrorResponse> yapeRejected(MercadoPagoPaymentRejectedException e) {
+        String msg = e.getMessage() != null ? e.getMessage() : "Yape no aprobó el pago.";
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(new ApiErrorResponse(msg));
     }
 
     @ExceptionHandler(MercadoPagoCheckoutException.class)

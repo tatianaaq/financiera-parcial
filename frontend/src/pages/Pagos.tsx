@@ -1,12 +1,28 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { isJudicialInstallment } from '../utils/judicialStatus';
 import { api, money } from '../api/api';
 import type { Installment, Loan, Me } from '../types/models';
 import './Pagos.css';
 import { createPortal } from 'react-dom';
+import { QRCodeSVG } from 'qrcode.react';
 
-type PaymentMode = 'CASH' | 'TRANSFER' | 'MERCADO_PAGO';
+type PaymentMode = 'CASH' | 'TRANSFER' | 'MERCADO_PAGO' | 'YAPE';
+type Checkout = {
+  orderId: number;
+  loanId: number;
+  installmentId: number;
+  amount: number;
+  status: string;
+  checkoutUrl: string;
+};
+type CheckoutStatus = {
+  orderId: number;
+  status: string;
+  paid: boolean;
+  amount: number;
+  message: string;
+};
+
 type PaymentHistory = {
   id: number;
   paidAt: string;
@@ -24,21 +40,38 @@ type PaymentHistory = {
   insuranceAmount?: number | null;
   lateFeeAmount?: number | null;
 };
-type Checkout = {
+type YapePaymentResult = {
   orderId: number;
   loanId: number;
   installmentId: number;
   amount: number;
   status: string;
-  checkoutUrl: string;
-};
-type CheckoutStatus = {
-  orderId: number;
-  status: string;
-  paid: boolean;
-  amount: number;
+  approved: boolean;
   message: string;
 };
+
+type OrderStatus = {
+  orderId: number | null;
+  status: string;
+  paid: boolean;
+  amount: number | null;
+  message: string;
+};
+
+type MercadoPagoYapeInstance = {
+  yape: (options: { otp: string; phoneNumber: string }) => {
+    create: () => Promise<{ id: string }>;
+  };
+};
+
+declare global {
+  interface Window {
+    MercadoPago?: new (
+      publicKey: string,
+      options?: { locale?: string }
+    ) => MercadoPagoYapeInstance;
+  }
+}
 
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const RECEIPT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
@@ -126,7 +159,7 @@ function installmentBaseBalance(row: Installment) {
 function modeLabel(value: string) {
   if (value === 'CASH' || value === 'EFECTIVO') return 'Efectivo';
   if (value === 'TRANSFER' || value === 'TRANSFERENCIA') return 'Transferencia';
-  if (value === 'MERCADO_PAGO') return 'Mercado Pago';
+  if (value === 'YAPE') return 'Yape';
   return value || '—';
 }
 
@@ -333,7 +366,7 @@ const documentoReceptor =
   const issuerName =
     import.meta.env.VITE_EMISOR_RAZON_SOCIAL
     || 'PRÉSTAMOS CASTILLO';
-  
+
   const aCentimos = (valor: unknown) =>
     Math.round(Number(valor ?? 0) * 100);
 
@@ -591,12 +624,15 @@ export function Pagos({
   const [partial, setPartial] = useState(false);
   const [amount, setAmount] = useState('');
   const [payerEmail, setPayerEmail] = useState('');
-  const [reference, setReference] = useState('');
-  const [referenceCode, setReferenceCode] = useState('');
-  const [receipt, setReceipt] = useState<File | null>(null);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [checkoutStatus, setCheckoutStatus] = useState<CheckoutStatus | null>(null);
   const [checkoutError, setCheckoutError] = useState('');
+  const [yapePhone, setYapePhone] = useState('');
+  const [yapeOtp, setYapeOtp] = useState('');
+  const [yapeResult, setYapeResult] = useState<YapePaymentResult | null>(null);
+  const [reference, setReference] = useState('');
+  const [referenceCode, setReferenceCode] = useState('');
+  const [receipt, setReceipt] = useState<File | null>(null);
   const [receiptInfo, setReceiptInfo] = useState<{ payment: PaymentHistory; loan: Loan } | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(true);
@@ -678,6 +714,10 @@ export function Pagos({
         setInstallmentId('');
         setAmount('');
         setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
+    setYapeResult(null);
+        setYapeOtp('');
         setDetailLoading(false);
       }
       return;
@@ -689,6 +729,10 @@ export function Pagos({
     setInstallmentId('');
     setAmount('');
     setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
+    setYapeResult(null);
+        setYapeOtp('');
   }, [visibleLoans, selectedLoanId, embedded]);
 
   useEffect(() => {
@@ -813,6 +857,8 @@ export function Pagos({
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && Math.abs(parsedAmount * 100 - Math.round(parsedAmount * 100)) < 0.000001 && parsedAmount <= balance + 0.000001
     && (mode !== 'CASH' || !partial || Math.round(parsedAmount * 100) % 10 === 0);
   const validPayerEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim());
+  const validYapePhone = /^\d{9}$/.test(yapePhone.replace(/\D/g, ''));
+  const validYapeOtp = /^\d{6}$/.test(yapeOtp);
   const paidInstallmentsCount = installments.filter(row =>
     row.status === 'PAGADA' || Number(row.outstanding) <= 0
   ).length;
@@ -829,8 +875,12 @@ export function Pagos({
       setAmount(Number(firstPendingInstallment.outstanding).toFixed(2));
       setPartial(false);
       setCheckout(null);
-      setCheckoutStatus(null);
-      setCheckoutError('');
+    setCheckoutStatus(null);
+    setCheckoutError('');
+    setYapeResult(null);
+        setYapeOtp('');
+
+
       return;
     }
     setInstallmentId(value);
@@ -839,6 +889,10 @@ export function Pagos({
     setCheckout(null);
     setCheckoutStatus(null);
     setCheckoutError('');
+    setYapeResult(null);
+        setYapeOtp('');
+
+
   }
 
   function chooseLoan(loan: Loan) {
@@ -850,6 +904,10 @@ export function Pagos({
     setCheckout(null);
     setCheckoutStatus(null);
     setCheckoutError('');
+    setYapeResult(null);
+        setYapeOtp('');
+
+
     setSelectedLoanId(String(loan.id));
   }
 
@@ -864,6 +922,10 @@ export function Pagos({
     setCheckout(null);
     setCheckoutStatus(null);
     setCheckoutError('');
+    setYapeResult(null);
+        setYapeOtp('');
+
+
     setReference('');
     setReferenceCode('');
     setReceipt(null);
@@ -875,6 +937,71 @@ export function Pagos({
     setRefreshKey(key => key + 1);
   }
 
+  async function checkYapeStatus() {
+    if (!yapeResult || busy) return;
+    setBusy(true);
+    try {
+      const status = await api<OrderStatus>(`/mercadopago/orders/${yapeResult.orderId}/status`);
+      setYapeResult(previous => previous ? {
+        ...previous,
+        status: status.status,
+        approved: status.paid,
+        message: status.message
+      } : previous);
+      if (status.paid) {
+        notify('Yape confirmó el pago. La cuota fue actualizada.', false);
+        await refreshData();
+      } else {
+        notify(status.message, status.status === 'FAILED');
+      }
+    } catch (error) {
+      notify(errorMessage(error), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reconcilePreviousOrder() {
+    if (!selectedInstallment || busy) return;
+    setBusy(true);
+    try {
+      const status = await api<OrderStatus>(
+        `/mercadopago/installments/${selectedInstallment.id}/reconcile`,
+        { method: 'POST' }
+      );
+
+      if (status.orderId != null) {
+        setYapeResult({
+          orderId: status.orderId,
+          loanId: selectedLoan?.id ?? initialLoan?.id ?? 0,
+          installmentId: selectedInstallment.id,
+          amount: status.amount ?? balance,
+          status: status.status,
+          approved: status.paid,
+          message: status.message
+        });
+      } else {
+        setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
+    setYapeResult(null);
+      }
+
+      notify(
+        status.message,
+        ['CREATING', 'PROCESSING'].includes(status.status.toUpperCase())
+      );
+
+      if (status.paid || ['FAILED', 'CANCELED', 'EXPIRED'].includes(status.status.toUpperCase())) {
+        await refreshData();
+      }
+    } catch (error) {
+      notify(errorMessage(error), true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedInstallment || !validAmount || busy) return;
@@ -883,6 +1010,7 @@ export function Pagos({
       chooseInstallment(String(firstPendingInstallment.id));
       return;
     }
+
     const value = Number(parsedAmount.toFixed(2));
     if (mode === 'TRANSFER') {
       if (!referenceCode.trim()) { notify('Ingresa el código de operación.', true); return; }
@@ -890,6 +1018,17 @@ export function Pagos({
       if (!RECEIPT_TYPES.includes(receipt.type)) { notify('El comprobante debe ser una imagen JPG, PNG, WEBP o un PDF.', true); return; }
       if (receipt.size > MAX_RECEIPT_SIZE) { notify('El comprobante no puede superar los 5 MB.', true); return; }
     }
+    if (mode === 'MERCADO_PAGO' && !validPayerEmail) { notify('Ingresa un correo válido del cliente.', true); return; }
+    if (mode === 'YAPE') {
+      if (!validPayerEmail) { notify('Ingresa un correo válido del cliente.', true); return; }
+      if (!validYapePhone) { notify('El celular asociado a Yape debe tener exactamente 9 dígitos.', true); return; }
+      if (!validYapeOtp) { notify('Ingresa el código de aprobación de Yape de 6 dígitos.', true); return; }
+      if (yapeResult && ['CREATING', 'PROCESSING'].includes(yapeResult.status.toUpperCase())) {
+        notify('Hay un intento Yape en verificación. Consulta su estado antes de enviar otro pago.', true);
+        return;
+      }
+    }
+
     setBusy(true);
     try {
       if (mode === 'MERCADO_PAGO') {
@@ -903,6 +1042,55 @@ export function Pagos({
         setCheckoutError('');
         return;
       }
+      if (mode === 'YAPE') {
+        const publicKey = import.meta.env.VITE_MERCADOPAGO_PUBLIC_KEY?.trim();
+        if (!publicKey) {
+          throw new Error('Falta configurar VITE_MERCADOPAGO_PUBLIC_KEY en el frontend.');
+        }
+        if (!window.MercadoPago) {
+          throw new Error('No se pudo cargar MercadoPago.js. Actualiza la página e inténtalo nuevamente.');
+        }
+
+        let yapeTokenId = '';
+        try {
+          const mp = new window.MercadoPago(publicKey);
+          const yape = mp.yape({
+            otp: yapeOtp,
+            phoneNumber: yapePhone.replace(/\D/g, '')
+          });
+          const token = await yape.create();
+          yapeTokenId = token?.id ?? '';
+        } finally {
+          // El OTP es de un solo uso: nunca se conserva después de solicitar el token.
+          setYapeOtp('');
+        }
+
+        if (!yapeTokenId) {
+          throw new Error('Mercado Pago no devolvió el token Yape. Solicita un nuevo código de aprobación.');
+        }
+
+        const result = await api<YapePaymentResult>('/mercadopago/yape', {
+          method: 'POST',
+          body: JSON.stringify({
+            installmentId: selectedInstallment.id,
+            partial,
+            amount: partial ? value.toFixed(2) : null,
+            payerEmail: payerEmail.trim(),
+            phoneNumber: yapePhone.replace(/\D/g, ''),
+            yapeToken: yapeTokenId
+          })
+        });
+        setYapeResult(result);
+
+        if (result.approved) {
+          notify('Pago con Yape acreditado. La cuota fue actualizada.', false);
+          await refreshData();
+        } else {
+          notify(result.message, true);
+        }
+        return;
+      }
+
       if (mode === 'CASH') {
         await api('/payments', { method: 'POST', body: JSON.stringify({
           installmentId: selectedInstallment.id, amount: value.toFixed(2), reference: reference.trim() || null, fullPayment: !partial
@@ -920,6 +1108,9 @@ export function Pagos({
       setReferenceCode('');
       setReceipt(null);
       setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
+    setYapeResult(null);
       await refreshData();
     } catch (error) {
       notify(errorMessage(error), true);
@@ -966,7 +1157,11 @@ export function Pagos({
           </table></div>
         </section>}
         {!embedded && <section className="payments-overview">
-          <label className="payments-loan-picker"><span>Préstamo</span><select value={selectedLoanId} onChange={event => { setDetailLoading(true); setInstallments([]); setHistory([]); setInstallmentId(''); setAmount(''); setSelectedLoanId(event.target.value); setCheckout(null); }}>
+          <label className="payments-loan-picker"><span>Préstamo</span><select value={selectedLoanId} onChange={event => { setDetailLoading(true); setInstallments([]); setHistory([]); setInstallmentId(''); setAmount(''); setSelectedLoanId(event.target.value); setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
+    setYapeResult(null);
+        setYapeOtp(''); }}>
             {visibleLoans.map(loan => <option key={loan.id} value={loan.id}>N.° {String(loan.id).padStart(6, '0')} · {loan.client}</option>)}
           </select></label>
           <article><span>Capital pendiente</span><strong>{money(selectedLoan?.outstandingPrincipal)}</strong><small>Saldo de capital del préstamo</small></article>
@@ -1039,7 +1234,7 @@ export function Pagos({
                 {openInstallments.length ? openInstallments.map(row => <option key={row.id} value={row.id}>Cuota {row.number} · vence {dateLabel(row.dueDate)} · saldo {money(row.outstanding)}</option>) : <option value="">No hay cuotas pendientes</option>}
               </select></label>}
               <div className="payments-mode-grid" role="group" aria-label="Método de pago">
-                {([{ id: 'CASH', title: 'Efectivo', icon: '▣' }, { id: 'TRANSFER', title: 'Transferencia', icon: '⇄' }, { id: 'MERCADO_PAGO', title: 'Mercado Pago', icon: '◈' }] as const).map(item => <button type="button" key={item.id} className={`payments-mode ${mode === item.id ? 'selected' : ''}`} onClick={() => setPaymentMode(item.id)}><span>{item.icon}</span>{item.title}</button>)}
+                {([{ id: 'CASH', title: 'Efectivo', icon: '▣' }, { id: 'TRANSFER', title: 'Transferencia', icon: '⇄' }, { id: 'MERCADO_PAGO', title: 'Mercado Pago QR', icon: '◈' }, { id: 'YAPE', title: 'Yape', icon: 'Y' }] as const).map(item => <button type="button" key={item.id} className={`payments-mode ${mode === item.id ? 'selected' : ''}`} onClick={() => setPaymentMode(item.id)}><span>{item.icon}</span>{item.title}</button>)}
               </div>
               <fieldset className="payments-amount-options"><legend>Importe del pago</legend>
                 <label><input type="radio" name="payment-size" checked={!partial} onChange={() => { setPartial(false); if (selectedInstallment) setAmount(Number(selectedInstallment.outstanding).toFixed(2)); }} /> Pago completo <small>{money(mode === 'CASH' ? cashPayoff : balance)}</small></label>
@@ -1048,7 +1243,32 @@ export function Pagos({
               <label className="payments-field"><span>Importe (S/)</span><input type="number" inputMode="decimal" min="0.01" max={balance} step="0.01" value={!partial ? (mode === 'CASH' ? cashPayoff : balance).toFixed(2) : amount} onChange={event => setAmount(event.target.value)} readOnly={!partial} required /></label>
               {mode === 'CASH' && partial && <small>El abono en efectivo debe ser múltiplo de S/ 0.10.</small>}
 
-              {mode === 'MERCADO_PAGO' && <label className="payments-field"><span>Correo</span><input type="email" value={payerEmail} onChange={event => setPayerEmail(event.target.value)} maxLength={128} autoComplete="email" required placeholder="cliente@correo.com" />{!embedded && <small>Mercado Pago lo requiere para abrir el checkout.</small>}</label>}
+              {mode === 'MERCADO_PAGO' && <label className="payments-field"><span>Correo del cliente</span><input type="email" value={payerEmail} onChange={event => setPayerEmail(event.target.value)} maxLength={128} autoComplete="email" required placeholder="cliente@correo.com" /></label>}
+              {mode === 'YAPE' && <>
+                <label className="payments-field">
+                  <span>Celular del cliente (Yape)</span>
+                  <input type="tel" inputMode="numeric" value={yapePhone}
+                    onChange={event => setYapePhone(event.target.value.replace(/\D/g, '').slice(0, 9))}
+                    maxLength={9} autoComplete="tel" placeholder="9 dígitos" required />
+                </label>
+                <label className="payments-field">
+                  <span>Correo del cliente</span>
+                  <input type="email" value={payerEmail} onChange={event => setPayerEmail(event.target.value)}
+                    maxLength={128} autoComplete="email" required placeholder="cliente@correo.com" />
+                </label>
+                <label className="payments-field">
+                  <span>Código de aprobación de Yape</span>
+                  <input type="password" inputMode="numeric" value={yapeOtp}
+                    onChange={event => setYapeOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    maxLength={6} autoComplete="one-time-code" required placeholder="6 dígitos" />
+                  <small>El cliente obtiene este código desde su aplicación Yape. Es de un solo uso.</small>
+                </label>
+                <button type="button" className="payments-button secondary"
+                  onClick={() => void reconcilePreviousOrder()}
+                  disabled={busy || detailLoading || !selectedInstallment}>
+                  {busy ? 'Consultando…' : 'Revisar orden anterior'}
+                </button>
+              </>}
               {mode === 'CASH' && <label className="payments-field"><span>Referencia / nota <small>Opcional</small></span><input value={reference} onChange={event => setReference(event.target.value)} maxLength={180} placeholder="Ej. recibo o detalle de caja" /></label>}
               {mode === 'TRANSFER' && <>
                 <label className="payments-field"><span>Código de operación</span><input value={referenceCode} onChange={event => setReferenceCode(event.target.value)} maxLength={100} autoComplete="off" required placeholder="Código indicado por el banco" /></label>
@@ -1060,8 +1280,13 @@ export function Pagos({
                 <div><span>Total</span><strong>{money(balance)}</strong></div>
                 <div className="payments-payment-summary-total"><span>Este pago</span><strong>{money(validAmount ? (mode === 'CASH' && !partial ? cashPayoff : parsedAmount) : 0)}</strong></div>
               </div>}
-              <button className="payments-button primary" type="submit" disabled={busy || detailLoading || !selectedLoan || !isLoanPayableStatus(selectedLoan.status) || !selectedInstallment || !validAmount || (mode === 'MERCADO_PAGO' && !validPayerEmail) || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
-                {busy ? 'Procesando…' : mode === 'CASH' ? 'Registrar pago en efectivo' : mode === 'TRANSFER' ? 'Registrar transferencia' : embedded ? 'Generar QR' : 'Generar QR de pago'}
+              <button className="payments-button primary" type="submit"
+                disabled={busy || detailLoading || !selectedLoan || !isLoanPayableStatus(selectedLoan.status) || !selectedInstallment || !validAmount
+                  || (mode === 'MERCADO_PAGO' && !validPayerEmail)
+                  || (mode === 'YAPE' && (!validPayerEmail || !validYapePhone || !validYapeOtp
+                    || Boolean(yapeResult && ['CREATING', 'PROCESSING'].includes(yapeResult.status.toUpperCase()))))
+                  || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
+                {busy ? 'Procesando…' : mode === 'CASH' ? 'Registrar pago en efectivo' : mode === 'TRANSFER' ? 'Registrar transferencia' : mode === 'MERCADO_PAGO' ? 'Generar QR de pago' : 'Pagar con Yape'}
               </button>
             </form>
             {checkout && <div className={`payments-checkout${checkoutStatus?.paid ? ' is-paid' : checkoutStatusIsTerminal(checkoutStatus?.status) ? ' is-failed' : ''}`}>
@@ -1080,6 +1305,13 @@ export function Pagos({
                 {checkoutStatusIsTerminal(checkoutStatus?.status) && <small>{checkoutStatus?.message}</small>}
                 {checkoutError && <div className="payments-error" role="status">{checkoutError}</div>}
               </>}
+            </div>}
+            {mode === 'YAPE' && yapeResult && <div className={`payments-yape-result ${yapeResult.approved ? 'is-approved' : yapeResult.status === 'FAILED' ? 'is-failed' : 'is-pending'}`} role="status">
+              <strong>{yapeResult.approved ? '¡Pago acreditado!' : yapeResult.status === 'FAILED' ? 'Pago no aprobado' : 'Pago en verificación'}</strong>
+              <p>{money(yapeResult.amount)} · Cuota {selectedInstallment?.number ?? yapeResult.installmentId}</p>
+              <small>{yapeResult.message}</small>
+              {!yapeResult.approved && ['CREATING', 'PROCESSING'].includes(yapeResult.status.toUpperCase()) &&
+                <button type="button" className="payments-button secondary" onClick={() => void checkYapeStatus()} disabled={busy}>Consultar estado</button>}
             </div>}
           </section>
 
