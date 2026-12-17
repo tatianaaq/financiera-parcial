@@ -4,6 +4,7 @@ import { isJudicialInstallment } from '../utils/judicialStatus';
 import { api, money } from '../api/api';
 import type { Installment, Loan, Me } from '../types/models';
 import './Pagos.css';
+import { createPortal } from 'react-dom';
 
 type PaymentMode = 'CASH' | 'TRANSFER' | 'MERCADO_PAGO';
 type PaymentHistory = {
@@ -647,17 +648,6 @@ export function Pagos({
   }, [checkout?.orderId, checkoutStatus?.paid, checkoutStatus?.status, notify]);
 
   useEffect(() => {
-    if (!receiptInfo) return;
-    const frame = window.requestAnimationFrame(() => window.print());
-    const closeAfterPrint = () => setReceiptInfo(null);
-    window.addEventListener('afterprint', closeAfterPrint);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener('afterprint', closeAfterPrint);
-    };
-  }, [receiptInfo]);
-
-  useEffect(() => {
     if (!selectedLoanId) return;
     let current = true;
     const scheduleController = new AbortController();
@@ -1027,12 +1017,13 @@ export function Pagos({
             <tbody>{history.length ? history.map(payment => <tr key={payment.id}><td>{dateLabel(payment.paidAt)}</td><td>{payment.installmentNumber ? `Cuota ${payment.installmentNumber}` : `#${payment.installmentId}`}</td><td>{modeLabel(payment.method)}</td><td><strong>{money(payment.amount)}</strong></td><td>{payment.reference || '—'}</td><td><span className="payments-status">{payment.status}</span></td><td>{payment.receipt?.startsWith('http') ? <a href={payment.receipt} target="_blank" rel="noreferrer">Ver adjunto ↗</a> : payment.receipt ? <span title={payment.receipt}>Adjunto guardado</span> : null}<button type="button" className="payments-receipt-button" disabled={!selectedLoan} onClick={() => selectedLoan && setReceiptInfo({ payment, loan: selectedLoan })}>Imprimir constancia</button></td></tr>) : <tr><td colSpan={7} className="payments-table-empty">Aún no hay pagos registrados para este préstamo.</td></tr>}</tbody>
           </table></div>
         </section>
-        {receiptInfo && (
-  <ComprobantePago
-    payment={receiptInfo.payment}
-    loan={receiptInfo.loan}
-    onClose={() => setReceiptInfo(null)}
-  />
+        {receiptInfo && createPortal(
+    <ComprobantePago
+        payment={receiptInfo.payment}
+        loan={receiptInfo.loan}
+        onClose={() => setReceiptInfo(null)}
+    />,
+    document.body
 )}
       </>}
     </main>

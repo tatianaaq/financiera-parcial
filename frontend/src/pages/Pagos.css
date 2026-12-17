@@ -161,16 +161,6 @@
   .payments-amount-options { display: grid; gap: 10px; }
 }
 
-@media print {
-  @page { margin: 14mm; }
-  body * { visibility: hidden !important; }
-  .payment-print-overlay, .payment-print-overlay * { visibility: visible !important; }
-  .payment-print-overlay { position: absolute; inset: 0; display: block; overflow: visible; padding: 0; background: white; }
-  .payment-print-receipt { width: 100%; max-width: none; padding: 0; border-radius: 0; box-shadow: none; }
-  .payment-print-actions { display: none !important; }
-}
-
-
 /* Cobro integrado: cronograma de solo lectura + formulario de pago */
 .payments-page-embedded .payments-overview { display: none; }
 .payments-page-embedded .payments-layout-embedded {
@@ -1233,4 +1223,74 @@
   .sunat-receipt .sunat-actions {
     display: none !important;
   }
+}
+
+@media print {
+    @page {
+        size: A4 portrait;
+        margin: 14mm;
+    }
+
+    html:has(.payment-print-overlay),
+    body:has(.payment-print-overlay) {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        height: auto !important;
+        overflow: visible !important;
+    }
+
+    body:has(> .payment-print-overlay)
+    > :not(.payment-print-overlay) {
+        display: none !important;
+    }
+
+    body > .payment-print-overlay {
+        display: block !important;
+        visibility: visible !important;
+        position: static !important;
+        width: 100% !important;
+        height: auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        overflow: visible !important;
+    }
+
+    .payment-print-overlay * {
+        visibility: visible !important;
+    }
+
+    .payment-print-receipt,
+    .payment-print-receipt.sunat-receipt {
+        display: block !important;
+        width: 100% !important;
+        max-width: none !important;
+        height: auto !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        background: #ffffff !important;
+
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    .sunat-actions,
+    .payment-print-actions,
+    .payment-print-overlay button {
+        display: none !important;
+    }
+
+    .sunat-items tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .sunat-bottom,
+    .sunat-footer {
+        break-inside: avoid;
+    }
 }

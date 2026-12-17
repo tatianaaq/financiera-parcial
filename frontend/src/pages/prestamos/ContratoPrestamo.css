@@ -64,7 +64,7 @@ body > .contrato-impresion { display: none; }
 @page { size: A4 portrait; margin: 14mm 11mm 16mm; }
 @media print {
   html,body { padding:0!important; margin:0!important; background:white!important; }
-  body > #root, body > .cronograma-impresion { display:none!important; }
+  body:has(> .contrato-impresion) > #root, body:has(> .contrato-impresion) > .cronograma-impresion {display: none !important; }
   body > .contrato-impresion { display:block!important; width:100%!important; }
   body > .contrato-impresion .contrato-hoja { box-shadow:none!important; margin:0!important; width:100%; min-height:262mm; max-width:none; padding:0; break-after: page; page-break-after:always; }
   body > .contrato-impresion .contrato-hoja:last-child { break-after:auto; page-break-after:auto; }
