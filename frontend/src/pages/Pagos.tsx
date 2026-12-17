@@ -9,6 +9,7 @@ type PaymentHistory = {
   id: number;
   paidAt: string;
   amount: number;
+  cashRoundingAdjustment?: number;
   method: string;
   installmentId: number;
   installmentNumber?: number;
@@ -185,8 +186,15 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   const openInstallments = useMemo(() => installments.filter(row => Number(row.outstanding) > 0), [installments]);
   const selectedInstallment = installments.find(row => String(row.id) === installmentId);
   const balance = Number(selectedInstallment?.outstanding ?? 0);
-  const parsedAmount = Number(amount);
-  const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && Math.abs(parsedAmount * 100 - Math.round(parsedAmount * 100)) < 0.000001 && parsedAmount <= balance + 0.000001;
+  const cashPayoff = Number(selectedInstallment?.cashPayoff ?? balance);
+  const completeCharge = mode === 'CASH' ? cashPayoff : balance;
+  const cashAdjustment = Math.round((balance - cashPayoff) * 100) / 100;
+  const parsedAmount = partial ? Number(amount) : balance;
+  const amountInCents = Math.round(parsedAmount * 100);
+  const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0
+    && Math.abs(parsedAmount * 100 - amountInCents) < 0.000001
+    && amountInCents <= Math.round(balance * 100)
+    && (mode !== 'CASH' || !partial || amountInCents % 10 === 0);
   const validPayerEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim());
 
   function chooseInstallment(value: string) {
@@ -198,6 +206,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   }
 
   function chooseLoan(loan: Loan) {
+    if (String(loan.id) === selectedLoanId) return;
     setDetailLoading(true);
     setInstallments([]);
     setHistory([]);
@@ -229,7 +238,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
 
   async function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedInstallment || !validAmount || busy) return;
+    if (!selectedInstallment || selectedLoan?.status !== 'ACTIVO' || !validAmount || busy) return;
     const value = Number(parsedAmount.toFixed(2));
     if (mode === 'TRANSFER') {
       if (!referenceCode.trim()) { notify('Ingresa el código de operación.', true); return; }
@@ -250,7 +259,8 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
       }
       if (mode === 'CASH') {
         await api('/payments', { method: 'POST', body: JSON.stringify({
-          installmentId: selectedInstallment.id, amount: value.toFixed(2), reference: reference.trim() || null
+          installmentId: selectedInstallment.id, amount: value.toFixed(2),
+          reference: reference.trim() || null, fullPayment: !partial
         }) });
       } else {
         const form = new FormData();
@@ -321,10 +331,22 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
                 {([{ id: 'CASH', title: 'Efectivo', icon: '▣' }, { id: 'TRANSFER', title: 'Transferencia', icon: '⇄' }, { id: 'MERCADO_PAGO', title: 'Mercado Pago', icon: '◈' }] as const).map(item => <button type="button" key={item.id} className={`payments-mode ${mode === item.id ? 'selected' : ''}`} onClick={() => setPaymentMode(item.id)}><span>{item.icon}</span>{item.title}</button>)}
               </div>
               <fieldset className="payments-amount-options"><legend>Importe del pago</legend>
-                <label><input type="radio" name="payment-size" checked={!partial} onChange={() => { setPartial(false); if (selectedInstallment) setAmount(Number(selectedInstallment.outstanding).toFixed(2)); }} /> Pago completo <small>{money(balance)}</small></label>
+                <label><input type="radio" name="payment-size" checked={!partial} onChange={() => setPartial(false)} /> Pago completo <small>{money(completeCharge)}</small></label>
                 <label><input type="radio" name="payment-size" checked={partial} onChange={() => setPartial(true)} /> Abono parcial</label>
               </fieldset>
-              <label className="payments-field"><span>Importe (S/)</span><input type="number" inputMode="decimal" min="0.01" max={balance} step="0.01" value={amount} onChange={event => setAmount(event.target.value)} readOnly={!partial} required /><small>Máximo para esta cuota: {money(balance)}</small></label>
+              <label className="payments-field">
+                <span>Importe (S/)</span>
+                <input type="number" inputMode="decimal"
+                  min={partial ? (mode === 'CASH' ? '0.10' : '0.01') : '0'}
+                  max={balance} step={partial && mode === 'CASH' ? '0.10' : '0.01'}
+                  value={partial ? amount : selectedInstallment ? completeCharge.toFixed(2) : ''}
+                  onChange={event => setAmount(event.target.value)} readOnly={!partial} required />
+                <small>Saldo pendiente de la cuota: {money(balance)}</small>
+                {mode === 'CASH' && partial && <small>El abono en efectivo debe ser múltiplo de S/ 0.10.</small>}
+              </label>
+              {mode === 'CASH' && !partial && cashAdjustment > 0 && (
+                <div className="payments-hint">Descuento por redondeo en efectivo: {money(cashAdjustment)}.</div>
+              )}
 
               {mode === 'MERCADO_PAGO' && <label className="payments-field"><span>Correo del cliente</span><input type="email" value={payerEmail} onChange={event => setPayerEmail(event.target.value)} maxLength={128} autoComplete="email" required placeholder="cliente@correo.com" /><small>Mercado Pago lo requiere para abrir el checkout.</small></label>}
               {Number(selectedInstallment?.lateFeeOutstanding ?? 0) > 0 && (
@@ -337,7 +359,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
               </>}
               {mode === 'MERCADO_PAGO' && <div className="payments-hint">Se generará un enlace seguro de Mercado Pago. El pago se reflejará en el historial cuando el proveedor confirme la operación.</div>}
               <button className="payments-button primary" type="submit" disabled={busy || detailLoading || selectedLoan?.status !== 'ACTIVO' || !selectedInstallment || !validAmount || (mode === 'MERCADO_PAGO' && !validPayerEmail) || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
-                {busy ? 'Procesando…' : mode === 'CASH' ? 'Registrar pago en efectivo' : mode === 'TRANSFER' ? 'Registrar transferencia' : 'Generar QR de pago'}
+                {busy ? 'Procesando…' : mode === 'CASH' ? (!partial && completeCharge === 0 && cashAdjustment > 0 ? 'Aplicar ajuste de redondeo' : 'Registrar pago en efectivo') : mode === 'TRANSFER' ? 'Registrar transferencia' : 'Generar QR de pago'}
               </button>
             </form>
             {checkout && <div className="payments-checkout"><div><strong>Escanea para pagar</strong><p>Cuota {selectedInstallment?.number} · {money(checkout.amount)}</p></div><QRCodeSVG value={checkout.checkoutUrl} size={176} level="M" includeMargin /><a href={checkout.checkoutUrl} target="_blank" rel="noreferrer">Abrir Mercado Pago en otra pestaña ↗</a><small>La cuota se actualizará al confirmarse el pago. Usa “Actualizar” para consultar el estado.</small></div>}
@@ -374,6 +396,9 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
               <div><dt>Medio de pago</dt><dd>{modeLabel(receiptInfo.payment.method)}</dd></div>
               <div><dt>Referencia</dt><dd>{receiptInfo.payment.reference || '—'}</dd></div>
               <div className="payment-print-total"><dt>Importe recibido</dt><dd>{money(receiptInfo.payment.amount)}</dd></div>
+              {Number(receiptInfo.payment.cashRoundingAdjustment ?? 0) > 0 && (
+                <div><dt>Descuento por redondeo</dt><dd>{money(receiptInfo.payment.cashRoundingAdjustment)}</dd></div>
+              )}
               <div><dt>Saldo actual del préstamo</dt><dd>{money(receiptInfo.loan.totalOutstanding)}</dd></div>
               <div><dt>Estado</dt><dd>{receiptInfo.payment.status}</dd></div>
             </dl>

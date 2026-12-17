@@ -125,6 +125,12 @@ public class PaymentService {
 
     @Transactional
     public Payment registerCashPayment(Long installmentId, BigDecimal amountInput, String reference, AppUser currentUser) {
+        return registerCashPayment(installmentId, amountInput, reference, currentUser, null);
+    }
+
+    @Transactional
+    public Payment registerCashPayment(Long installmentId, BigDecimal amountInput, String reference,
+                                       AppUser currentUser, Boolean fullPayment) {
         Installment installment = installmentRepository.findByIdForUpdate(installmentId)
                 .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada"));
         Loan loan = loanRepository.findByIdForUpdate(installment.loan.id)
@@ -133,7 +139,17 @@ public class PaymentService {
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
         LocalDate paidOn = LoanCalendar.todayInLima();
+        requireCollectableLoan(loan, paidOn);
         validateAmountAgainstInstallment(amount, installment, paidOn);
+        BigDecimal balance = installment.outstandingOn(paidOn).setScale(2, RoundingMode.HALF_UP);
+        boolean settlesInstallment = amount.compareTo(balance) == 0;
+        if (Boolean.TRUE.equals(fullPayment) && !settlesInstallment) {
+            throw new PaymentConflictException("El saldo de la cuota cambió. Actualiza los datos antes de cobrar.");
+        }
+        BigDecimal cashReceived = CashPaymentRounding.downToTenCents(amount);
+        if (!settlesInstallment && cashReceived.compareTo(amount) != 0) {
+            throw new IllegalArgumentException("El abono parcial en efectivo debe ser múltiplo de S/ 0.10.");
+        }
 
         String effectiveRef = (reference != null && !reference.isBlank())
                 ? reference.trim()
@@ -147,7 +163,8 @@ public class PaymentService {
         payment.loan = loan;
         payment.registeredBy = currentUser;
         payment.paidAt = paidOn;
-        payment.amount = amount;
+        payment.amount = cashReceived;
+        payment.cashRoundingAdjustment = amount.subtract(cashReceived);
         payment.method = "CASH";
         payment.reference = effectiveRef;
 
@@ -172,6 +189,7 @@ public class PaymentService {
                     "No puedes registrar un pago en efectivo: primero debes abrir la caja de la sucursal."
             );
         }
+        if (payment.amount.signum() == 0) return;
         jdbcTemplate.update("""
                 INSERT INTO cash_movements(
                     session_id, recorded_by_id, created_at, movement_type,
@@ -198,6 +216,7 @@ public class PaymentService {
         validateAdvisorAndAgency(currentUser, loan);
         BigDecimal amount = normalizeAndValidatePositiveAmount(amountInput);
         LocalDate paidOn = LoanCalendar.todayInLima();
+        requireCollectableLoan(loan, paidOn);
         validateAmountAgainstInstallment(amount, installment, paidOn);
 
         if (operationCode == null || operationCode.isBlank()) {
@@ -257,6 +276,7 @@ public class PaymentService {
                     payment.id,
                     payment.paidAt,
                     payment.amount,
+                    payment.cashRoundingAdjustment,
                     payment.method,
                     installment != null ? installment.id : null,
                     installment != null ? installment.number : null,
@@ -294,6 +314,14 @@ public class PaymentService {
             throw new IllegalArgumentException("El importe debe tener como máximo dos decimales.");
         }
         return amountInput.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private void requireCollectableLoan(Loan loan, LocalDate date) {
+        String status = LoanCollectionStatus.forLoan(
+                loan, installmentRepository.findByLoanIdOrderByNumber(loan.id), date);
+        if ("JUDICIAL".equals(status)) {
+            throw new PaymentConflictException("El préstamo está en atraso judicial. Consulta su cronograma e historial.");
+        }
     }
 
     private void validateAmountAgainstInstallment(BigDecimal amount, Installment installment, LocalDate paidOn) {

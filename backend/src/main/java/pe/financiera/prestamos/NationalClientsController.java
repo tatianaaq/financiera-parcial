@@ -59,6 +59,7 @@ class NationalClientsController {
                 .getResultList();
         Map<Long, List<Installment>> byLoanId = installments.stream()
                 .collect(Collectors.groupingBy(i -> i.loan.id));
+        var today = LoanCalendar.todayInLima();
 
         BigDecimal activeCapital = loans.stream()
                 .filter(l -> "ACTIVO".equals(l.status))
@@ -77,7 +78,8 @@ class NationalClientsController {
                 l.outstandingPrincipal,
                 l.installments,
                 l.disbursedAt,
-                l.status, l.documentType, l.borrowerDocument, l.borrowerName
+                LoanCollectionStatus.forLoan(l, byLoanId.getOrDefault(l.id, List.of()), today),
+                l.documentType, l.borrowerDocument, l.borrowerName
         )).toList();
 
         return new NationalClientResult(client.id, client.dni, client.names, client.surnames, client.active,

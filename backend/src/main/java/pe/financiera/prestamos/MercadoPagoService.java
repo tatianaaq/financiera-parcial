@@ -173,16 +173,18 @@ class MercadoPagoService {
                 .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada."));
         Loan loan = installment.loan;
 
-        if (!"ACTIVO".equals(loan.status)) {
-            throw new IllegalArgumentException("El préstamo no se encuentra activo.");
-        }
         if (loan.agency == null || !loan.agency.id.equals(actor.agency.id)) {
             throw new AccessDeniedException(
                     "No puedes generar pagos para préstamos de otra sucursal."
             );
         }
 
-        BigDecimal balance = installment.outstanding();
+        var today = LoanCalendar.todayInLima();
+        String loanStatus = LoanCollectionStatus.forLoan(loan, installments.findByLoanIdOrderByNumber(loan.id), today);
+        if (!"ACTIVO".equals(loanStatus)) {
+            throw new IllegalArgumentException("El préstamo no está habilitado para generar un nuevo QR de pago.");
+        }
+        BigDecimal balance = installment.outstandingOn(today);
         if (balance == null || balance.signum() <= 0) {
             throw new IllegalArgumentException("Esta cuota ya se encuentra pagada.");
         }

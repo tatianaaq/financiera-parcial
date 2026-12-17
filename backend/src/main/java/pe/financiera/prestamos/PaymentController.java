@@ -18,6 +18,7 @@ record PaymentHistoryItem(
         Long id,
         LocalDate paidAt,
         BigDecimal amount,
+        BigDecimal cashRoundingAdjustment,
         String method,
         Long installmentId,
         Integer installmentNumber,
@@ -43,7 +44,8 @@ public class PaymentController {
     public record CashPaymentRequest(
             Long installmentId,
             BigDecimal amount,
-            String reference
+            String reference,
+            Boolean fullPayment
     ) {}
 
     @PostMapping(value = "/payments", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -55,7 +57,8 @@ public class PaymentController {
                 request.installmentId(),
                 request.amount(),
                 request.reference(),
-                currentUser
+                currentUser,
+                request.fullPayment()
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(saved);
     }

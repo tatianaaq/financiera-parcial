@@ -125,10 +125,10 @@ class Api {
  }
  Map<String,Object> loanView(Loan l){
   List<Installment> loanInstallments=installments.findByLoanIdOrderByNumber(l.id);
-  BigDecimal totalOutstanding=loanInstallments.stream().map(Installment::outstanding).reduce(ZERO,BigDecimal::add);
   LocalDate today=LoanCalendar.todayInLima();
+  BigDecimal totalOutstanding=loanInstallments.stream().map(i->i.outstandingOn(today)).reduce(ZERO,BigDecimal::add);
   LocalDate weekEnd=today.plusDays(7L-today.getDayOfWeek().getValue());
-  List<Installment> pendingInstallments=loanInstallments.stream().filter(i->i.outstanding().signum()>0).toList();
+  List<Installment> pendingInstallments=loanInstallments.stream().filter(i->i.outstandingOn(today).signum()>0).toList();
   long overdueInstallmentCount=pendingInstallments.stream().filter(i->i.dueDate.isBefore(today)).count();
   boolean hasOverdueInstallments=overdueInstallmentCount>0;
   boolean hasDueToday=pendingInstallments.stream().anyMatch(i->i.dueDate.equals(today));
@@ -137,6 +137,7 @@ class Api {
   LocalDate nextPendingDueDate=pendingInstallments.stream().map(i->i.dueDate).min(LocalDate::compareTo).orElse(null);
   String installmentAlert=pendingInstallments.isEmpty()?"PAGADA":hasOverdueInstallments?"MOROSO":hasDueToday?"VENCE_HOY":hasDueThisWeek?"VENCE_SEMANA":"AL_DIA";
   Map<String,Object> view=new LinkedHashMap<>();
+  view.put("status",LoanCollectionStatus.forLoan(l,loanInstallments,today));
   view.put("hasOverdueInstallments",hasOverdueInstallments);
   view.put("hasDueToday",hasDueToday);
   view.put("hasDueThisWeek",hasDueThisWeek);
@@ -150,7 +151,7 @@ class Api {
  view.put("borrowerDocument",l.borrowerDocument==null?l.client.dni:l.borrowerDocument);
  view.put("responsibleDni",l.responsibleDni==null?l.client.dni:l.responsibleDni);
  if(l.company!=null){view.put("companyRuc",l.company.ruc);view.put("companyName",l.borrowerName!=null?l.borrowerName:l.company.legalName);}
- if(l.representativeName!=null)view.put("representativeName",l.representativeName);view.put("agency",l.agency.getName());view.put("agencyId",l.agency.getId());view.put("principal",l.principal);view.put("outstandingPrincipal",l.outstandingPrincipal);view.put("totalOutstanding",totalOutstanding);if(l.annualRate!=null)view.put("annualRate",l.annualRate);view.put("installments",l.installments);view.put("disbursedAt",l.disbursedAt);view.put("status",l.status);if(l.acceptanceRecordedAt!=null)view.put("acceptanceRecordedAt",l.acceptanceRecordedAt);return view;}
+ if(l.representativeName!=null)view.put("representativeName",l.representativeName);view.put("agency",l.agency.getName());view.put("agencyId",l.agency.getId());view.put("principal",l.principal);view.put("outstandingPrincipal",l.outstandingPrincipal);view.put("totalOutstanding",totalOutstanding);if(l.annualRate!=null)view.put("annualRate",l.annualRate);view.put("installments",l.installments);view.put("disbursedAt",l.disbursedAt);if(l.acceptanceRecordedAt!=null)view.put("acceptanceRecordedAt",l.acceptanceRecordedAt);return view;}
   void validateLoanInput(LoanInput input){BigDecimal amount=input.amountValue();int count=input.installmentsValue();if(amount.signum()<=0||amount.compareTo(LIMIT)>0)throw new IllegalArgumentException("El monto debe ser un entero entre S/ 1 y S/ 10,000.");if(count<1||count>36)throw new IllegalArgumentException("El número de cuotas debe ser un entero entre 1 y 36.");}
   record BorrowerSelection(String type,String document,DocumentLink link) {}
   BorrowerSelection borrower(LoanInput input,Client client){
@@ -241,7 +242,8 @@ class Api {
           "principal", row.principalDue, "interest", row.interestDue,
           "paid", row.principalPaid.add(row.interestPaid).add(row.insurancePaid).add(row.lateFeePaid),
           "outstanding", row.outstandingOn(today), "status", row.status,
-          "lateFeeOutstanding", InstallmentLateFee.pending(row, today)))
+          "lateFeeOutstanding", InstallmentLateFee.pending(row, today),
+          "cashPayoff", CashPaymentRounding.downToTenCents(row.outstandingOn(today).max(ZERO))))
       .toList();
  }
  Loan visibleLoan(Long id,AppUser user){Loan l=loans.findById(id).orElseThrow(()->new IllegalArgumentException("Préstamo no encontrado"));if(!admin(user)&&!l.agency.id.equals(user.agency.id))throw new org.springframework.security.access.AccessDeniedException("Este préstamo pertenece a otra sede");return l;}

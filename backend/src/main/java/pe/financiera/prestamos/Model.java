@@ -131,6 +131,7 @@ import java.time.LocalDate;
  @ManyToOne(optional=false) Loan loan;
  @ManyToOne(optional=false) AppUser registeredBy;
  LocalDate paidAt; BigDecimal amount; String method; String reference;
+ @Column(nullable=false, precision=3, scale=2) BigDecimal cashRoundingAdjustment=BigDecimal.ZERO;
  @Column(columnDefinition="text") String receiptImageData;
  Payment(){}
  public Long getId(){return id;}
@@ -142,6 +143,7 @@ import java.time.LocalDate;
  public LocalDate getPaidAt(){return paidAt;}
  public void setPaidAt(LocalDate paidAt){this.paidAt=paidAt;}
  public BigDecimal getAmount(){return amount;}
+ public BigDecimal getCashRoundingAdjustment(){return cashRoundingAdjustment;}
  public void setAmount(BigDecimal amount){this.amount=amount;}
  public String getMethod(){return method;}
  public void setMethod(String method){this.method=method;}
