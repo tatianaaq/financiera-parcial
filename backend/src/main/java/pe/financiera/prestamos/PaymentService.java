@@ -1,25 +1,29 @@
 package pe.financiera.prestamos;
 
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.http.*;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.multipart.MultipartFile;
-
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.io.IOException;
-import java.time.LocalDate;
-import java.util.Locale;
-import java.util.Map;
-import java.util.List;
-import java.util.Set;
-import java.util.function.Function;
-import java.util.stream.Collectors;
-import java.util.UUID;
 
 @Service
 public class PaymentService {
@@ -267,18 +271,31 @@ public class PaymentService {
         return payments.stream().map(payment -> {
             PaymentAllocation allocation = allocationByPaymentId.get(payment.id);
             Installment installment = allocation != null ? allocation.installment : null;
+            
             return new PaymentHistoryItem(
-                    payment.id,
-                    payment.paidAt,
-                    payment.amount,
-                    payment.cashRoundingAdjustment,
-                    payment.method,
-                    installment != null ? installment.id : null,
-                    installment != null ? installment.number : null,
-                    payment.reference,
-                    allocation != null ? "APLICADO" : "REGISTRADO",
-                    payment.receiptImageData
-            );
+        payment.id,
+        payment.paidAt,
+        payment.amount,
+        payment.cashRoundingAdjustment,
+        payment.method,
+        installment != null ? installment.id : null,
+        installment != null ? installment.number : null,
+        payment.reference,
+        allocation != null ? "APLICADO" : "REGISTRADO",
+        payment.receiptImageData,
+
+        allocation != null
+                ? allocation.principalAmount : null,
+
+        allocation != null
+                ? allocation.interestAmount : null,
+
+        allocation != null
+                ? allocation.insuranceAmount : null,
+
+        allocation != null
+                ? allocation.lateFeeAmount : null
+);
         }).toList();
     }
 

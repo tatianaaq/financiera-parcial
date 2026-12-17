@@ -17,6 +17,11 @@ type PaymentHistory = {
   reference?: string | null;
   status: string;
   receipt?: string | null;
+
+  principalAmount?: number | null;
+  interestAmount?: number | null;
+  insuranceAmount?: number | null;
+  lateFeeAmount?: number | null;
 };
 type Checkout = {
   orderId: number;
@@ -166,6 +171,319 @@ type PagosProps = {
   initialInstallmentId?: number;
   onBack?: () => void;
 };
+
+function amountToWords(amount: number): string {
+  const units = [
+    'CERO', 'UNO', 'DOS', 'TRES', 'CUATRO',
+    'CINCO', 'SEIS', 'SIETE', 'OCHO', 'NUEVE',
+    'DIEZ', 'ONCE', 'DOCE', 'TRECE', 'CATORCE',
+    'QUINCE', 'DIECISÉIS', 'DIECISIETE',
+    'DIECIOCHO', 'DIECINUEVE', 'VEINTE',
+    'VEINTIUNO', 'VEINTIDÓS', 'VEINTITRÉS',
+    'VEINTICUATRO', 'VEINTICINCO', 'VEINTISÉIS',
+    'VEINTISIETE', 'VEINTIOCHO', 'VEINTINUEVE'
+  ];
+
+  const tens = [
+    '', '', 'VEINTE', 'TREINTA', 'CUARENTA',
+    'CINCUENTA', 'SESENTA', 'SETENTA',
+    'OCHENTA', 'NOVENTA'
+  ];
+
+  const hundreds = [
+    '', 'CIENTO', 'DOSCIENTOS', 'TRESCIENTOS',
+    'CUATROCIENTOS', 'QUINIENTOS', 'SEISCIENTOS',
+    'SETECIENTOS', 'OCHOCIENTOS', 'NOVECIENTOS'
+  ];
+
+  function apocopate(text: string): string {
+    return text
+      .replace(/VEINTIUNO$/, 'VEINTIÚN')
+      .replace(/UNO$/, 'UN');
+  }
+
+  function convert(n: number): string {
+    if (n < 30) return units[n];
+
+    if (n < 100) {
+      return tens[Math.floor(n / 10)]
+        + (n % 10 ? ' Y ' + convert(n % 10) : '');
+    }
+
+    if (n === 100) return 'CIEN';
+
+    if (n < 1000) {
+      return hundreds[Math.floor(n / 100)]
+        + (n % 100 ? ' ' + convert(n % 100) : '');
+    }
+
+    if (n < 1000000) {
+      const thousands = Math.floor(n / 1000);
+
+      return (thousands === 1
+        ? 'MIL'
+        : apocopate(convert(thousands)) + ' MIL')
+        + (n % 1000 ? ' ' + convert(n % 1000) : '');
+    }
+
+    const millions = Math.floor(n / 1000000);
+
+    return (millions === 1
+      ? 'UN MILLÓN'
+      : apocopate(convert(millions)) + ' MILLONES')
+      + (n % 1000000 ? ' '
+        + convert(n % 1000000) : '');
+  }
+
+  if (!Number.isFinite(amount) || amount < 0) {
+    return 'IMPORTE NO DISPONIBLE';
+  }
+
+  const cents = Math.round(amount * 100);
+  const integer = Math.floor(cents / 100);
+  const decimal = String(cents % 100).padStart(2, '0');
+
+  return `${apocopate(convert(integer))} Y ${decimal}/100 SOLES`;
+}
+
+function ComprobantePago({
+  payment,
+  loan,
+  onClose
+}: {
+  payment: PaymentHistory;
+  loan: Loan;
+  onClose: () => void;
+}) {
+  const isFactura =
+    loan.documentType === 'RUC10'
+    || loan.documentType === 'RUC20';
+
+  const documentTitle = isFactura
+    ? 'FACTURA'
+    : 'BOLETA DE VENTA';
+
+  const series = isFactura ? 'F001' : 'B001';
+
+  const correlativo =
+    String(payment.id).padStart(8, '0');
+
+  const documentNumber = `${series}-${correlativo}`;
+
+  const clientDocument =
+    loan.borrowerDocument || loan.dni;
+
+  const clientName =
+    loan.companyName || loan.client;
+
+  const amount = Number(payment.amount);
+
+  const discount =
+    Number(payment.cashRoundingAdjustment ?? 0);
+
+  const subtotal = amount + discount;
+
+  const allocationAvailable = [
+    payment.principalAmount,
+    payment.interestAmount,
+    payment.insuranceAmount,
+    payment.lateFeeAmount
+  ].every(value => value != null);
+
+  const details = allocationAvailable
+    ? [
+        {
+          description: 'Amortización de capital',
+          amount: Number(payment.principalAmount)
+        },
+        {
+          description: 'Intereses',
+          amount: Number(payment.interestAmount)
+        },
+        {
+          description: 'Seguro',
+          amount: Number(payment.insuranceAmount)
+        },
+        {
+          description: 'Mora',
+          amount: Number(payment.lateFeeAmount)
+        }
+      ].filter(item => item.amount > 0)
+    : [
+        {
+          description: `Pago de cuota N.º ${
+            payment.installmentNumber
+              ?? payment.installmentId
+          }`,
+          amount: subtotal
+        }
+      ];
+
+  const issuerName =
+    import.meta.env.VITE_EMISOR_RAZON_SOCIAL
+    || 'PRÉSTAMOS CASTILLO';
+
+  const issuerRuc =
+    import.meta.env.VITE_EMISOR_RUC
+    || 'Por configurar';
+
+  const issuerAddress =
+    import.meta.env.VITE_EMISOR_DIRECCION
+    || 'Domicilio fiscal por configurar';
+
+  return (
+    <div
+      className="payment-print-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={documentTitle}
+    >
+      <article className="payment-print-receipt sunat-receipt">
+
+        <header className="sunat-header">
+          <div className="sunat-emitter">
+            <h2>{issuerName}</h2>
+            <p>{issuerAddress}</p>
+            <p>Sucursal: {loan.agency}</p>
+            <p>PERÚ</p>
+          </div>
+
+          <div className="sunat-document-box">
+            <strong>RUC: {issuerRuc}</strong>
+            <h3>{documentTitle}</h3>
+            <strong>{documentNumber}</strong>
+          </div>
+        </header>
+
+        <div className="sunat-client-data">
+          <p>
+            <strong>Fecha de emisión:</strong>
+            {dateLabel(payment.paidAt)}
+          </p>
+
+          <p>
+            <strong>Señor(es):</strong>
+            {clientName}
+          </p>
+
+          <p>
+            <strong>{isFactura ? 'RUC:' : 'DNI:'}</strong>
+            {clientDocument}
+          </p>
+
+          <p>
+            <strong>Tipo de moneda:</strong>
+            SOLES
+          </p>
+
+          <p>
+            <strong>Medio de pago:</strong>
+            {modeLabel(payment.method)}
+          </p>
+
+          <p>
+            <strong>Referencia:</strong>
+            {payment.reference || '—'}
+          </p>
+
+          <p>
+            <strong>Observación:</strong>
+            Préstamo PR-{String(loan.id).padStart(6, '0')}
+            {' · '}
+            Cuota N.º {payment.installmentNumber
+              ?? payment.installmentId}
+          </p>
+        </div>
+
+        <table className="sunat-items">
+          <thead>
+            <tr>
+              <th>Cant.</th>
+              <th>Unidad</th>
+              <th>Descripción</th>
+              <th>Valor unitario</th>
+              <th>Importe</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {details.map(item => (
+              <tr key={item.description}>
+                <td>1.00</td>
+                <td>UNIDAD</td>
+                <td>{item.description}</td>
+                <td>{money(item.amount)}</td>
+                <td>{money(item.amount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+
+        <div className="sunat-bottom">
+          <div className="sunat-words">
+            <strong>SON: {amountToWords(amount)}</strong>
+
+            <p>Estado: {payment.status}</p>
+
+            <p>
+              Constancia interna:
+              {' '}CP-{correlativo}
+            </p>
+          </div>
+
+          <div className="sunat-totals">
+            <div>
+              <span>Subtotal:</span>
+              <strong>{money(subtotal)}</strong>
+            </div>
+
+            <div>
+              <span>Descuento por redondeo:</span>
+              <strong>{money(discount)}</strong>
+            </div>
+
+            <div>
+              <span>IGV:</span>
+              <small>No determinado</small>
+            </div>
+
+            <div className="sunat-grand-total">
+              <span>IMPORTE TOTAL:</span>
+              <strong>{money(amount)}</strong>
+            </div>
+          </div>
+        </div>
+
+        <footer className="sunat-footer">
+          <strong>DOCUMENTO DE USO ACADÉMICO</strong>
+          <p>
+            Modelo de comprobante de pago.
+            No emitido ni validado por SUNAT.
+          </p>
+        </footer>
+
+        <div className="sunat-actions payment-print-actions">
+          <button
+            type="button"
+            className="payments-button secondary"
+            onClick={onClose}
+          >
+            Cerrar
+          </button>
+
+          <button
+            type="button"
+            className="payments-button primary"
+            onClick={() => window.print()}
+          >
+            Imprimir / Guardar PDF
+          </button>
+        </div>
+
+      </article>
+    </div>
+  );
+}
 
 export function Pagos({
   me,
@@ -709,29 +1027,13 @@ export function Pagos({
             <tbody>{history.length ? history.map(payment => <tr key={payment.id}><td>{dateLabel(payment.paidAt)}</td><td>{payment.installmentNumber ? `Cuota ${payment.installmentNumber}` : `#${payment.installmentId}`}</td><td>{modeLabel(payment.method)}</td><td><strong>{money(payment.amount)}</strong></td><td>{payment.reference || '—'}</td><td><span className="payments-status">{payment.status}</span></td><td>{payment.receipt?.startsWith('http') ? <a href={payment.receipt} target="_blank" rel="noreferrer">Ver adjunto ↗</a> : payment.receipt ? <span title={payment.receipt}>Adjunto guardado</span> : null}<button type="button" className="payments-receipt-button" disabled={!selectedLoan} onClick={() => selectedLoan && setReceiptInfo({ payment, loan: selectedLoan })}>Imprimir constancia</button></td></tr>) : <tr><td colSpan={7} className="payments-table-empty">Aún no hay pagos registrados para este préstamo.</td></tr>}</tbody>
           </table></div>
         </section>
-        {receiptInfo && <div className="payment-print-overlay" role="dialog" aria-modal="true" aria-label="Constancia interna de pago">
-          <article className="payment-print-receipt">
-            <header><strong>PRÉSTAMO CASTILLO</strong><span>{receiptInfo.loan.agency}</span></header>
-            <p className="payment-print-kicker">COBRANZAS</p><h1>Constancia interna de pago</h1>
-            
-            <dl>
-              <div><dt>N.° de constancia</dt><dd>CP-{String(receiptInfo.payment.id).padStart(8, '0')}</dd></div>
-              <div><dt>Fecha de pago</dt><dd>{dateLabel(receiptInfo.payment.paidAt)}</dd></div>
-              <div><dt>Cliente</dt><dd>{receiptInfo.loan.client}</dd></div>
-              <div><dt>Documento</dt><dd>{receiptInfo.loan.documentType || 'DNI'} · {receiptInfo.loan.borrowerDocument || receiptInfo.loan.dni}</dd></div>
-              <div><dt>Préstamo</dt><dd>PR-{String(receiptInfo.loan.id).padStart(6, '0')}</dd></div>
-              <div><dt>Cuota</dt><dd>{receiptInfo.payment.installmentNumber ?? `#${receiptInfo.payment.installmentId}`}</dd></div>
-              <div><dt>Medio de pago</dt><dd>{modeLabel(receiptInfo.payment.method)}</dd></div>
-              <div><dt>Referencia</dt><dd>{receiptInfo.payment.reference || '—'}</dd></div>
-              <div className="payment-print-total"><dt>Importe recibido</dt><dd>{money(receiptInfo.payment.amount)}</dd></div>
-              {Number(receiptInfo.payment.cashRoundingAdjustment ?? 0) > 0 && <div><dt>Descuento por redondeo</dt><dd>{money(receiptInfo.payment.cashRoundingAdjustment)}</dd></div>}
-              <div><dt>Saldo actual del préstamo</dt><dd>{money(receiptInfo.loan.totalOutstanding)}</dd></div>
-              <div><dt>Estado</dt><dd>{receiptInfo.payment.status}</dd></div>
-            </dl>
-            <p className="payment-print-footnote">Guarde esta constancia como respaldo del registro interno. Para efectos tributarios, la empresa debe emitir el comprobante electrónico que corresponda.</p>
-            <button type="button" className="payments-button secondary payment-print-actions" onClick={() => setReceiptInfo(null)}>Cerrar</button>
-          </article>
-        </div>}
+        {receiptInfo && (
+  <ComprobantePago
+    payment={receiptInfo.payment}
+    loan={receiptInfo.loan}
+    onClose={() => setReceiptInfo(null)}
+  />
+)}
       </>}
     </main>
   );

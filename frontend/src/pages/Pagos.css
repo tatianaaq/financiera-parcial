@@ -1059,3 +1059,178 @@
 .payments-installments-table td:nth-child(6) {
   white-space: nowrap;
 }
+
+/* COMPROBANTE DE PAGO - FORMATO ACADÉMICO */
+
+.payment-print-receipt.sunat-receipt {
+  width: min(100%, 794px);
+  max-width: 794px;
+  min-height: 600px;
+  padding: 30px;
+  background: #ffffff;
+  color: #111111;
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.sunat-receipt > header.sunat-header {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  align-items: start;
+  gap: 20px;
+  border: 0;
+  color: #111111;
+  padding-bottom: 20px;
+}
+
+.sunat-emitter h2 {
+  font-size: 17px;
+  margin: 0 0 8px;
+  color: #111111;
+}
+
+.sunat-emitter p {
+  margin: 3px 0;
+  font-size: 11px;
+}
+
+.sunat-document-box {
+  border: 2px solid #222222;
+  text-align: center;
+  padding: 15px 10px;
+}
+
+.sunat-document-box h3 {
+  font-size: 15px;
+  margin: 10px 0;
+  color: #111111;
+}
+
+.sunat-document-box strong {
+  font-size: 14px;
+}
+
+.sunat-client-data {
+  padding: 12px 0;
+  border-top: 1px solid #bbbbbb;
+  border-bottom: 1px solid #bbbbbb;
+}
+
+.sunat-client-data p {
+  display: grid;
+  grid-template-columns: 125px 1fr;
+  gap: 8px;
+  margin: 6px 0;
+  line-height: 1.5;
+}
+
+.sunat-items {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 18px;
+  font-size: 11px;
+}
+
+.sunat-items th {
+  background: #e8e8e8;
+  border-top: 1px solid #777777;
+  border-bottom: 1px solid #777777;
+  text-align: center;
+  padding: 9px 6px;
+}
+
+.sunat-items td {
+  border-bottom: 1px solid #cccccc;
+  padding: 10px 6px;
+  text-align: center;
+}
+
+.sunat-items td:nth-child(3) {
+  text-align: left;
+}
+
+.sunat-items th:nth-child(4),
+.sunat-items th:nth-child(5),
+.sunat-items td:nth-child(4),
+.sunat-items td:nth-child(5) {
+  text-align: right;
+}
+
+.sunat-bottom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-top: 20px;
+}
+
+.sunat-words {
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.sunat-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 4px;
+  border-bottom: 1px solid #eeeeee;
+}
+
+.sunat-totals .sunat-grand-total {
+  margin-top: 6px;
+  padding: 12px 8px;
+  border: 1px solid #555555;
+  background: #eeeeee;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.sunat-footer {
+  margin-top: 45px;
+  padding-top: 12px;
+  text-align: center;
+  font-size: 10px;
+  border-top: 1px solid #cccccc;
+  color: #555555;
+}
+
+.sunat-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+@media screen and (max-width: 600px) {
+  .sunat-receipt > header.sunat-header,
+  .sunat-bottom {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  .payment-print-receipt.sunat-receipt {
+    width: 100% !important;
+    max-width: none;
+    min-height: 0;
+    padding: 0;
+    box-shadow: none;
+    border-radius: 0;
+  }
+
+  .sunat-receipt {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .sunat-receipt .sunat-actions {
+    display: none !important;
+  }
+}
