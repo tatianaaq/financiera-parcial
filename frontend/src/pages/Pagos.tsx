@@ -180,6 +180,8 @@ export function Pagos({
   const [nameFilter, setNameFilter] = useState('');
   const [documentFilter, setDocumentFilter] = useState('');
   const [documentTypeFilter, setDocumentTypeFilter] = useState('TODOS');
+  const [includePaidLoans, setIncludePaidLoans] = useState(false);
+  const [historyError, setHistoryError] = useState('');
   const [installments, setInstallments] = useState<Installment[]>([]);
   const [history, setHistory] = useState<PaymentHistory[]>([]);
   const [installmentId, setInstallmentId] = useState(initialInstallmentId != null ? String(initialInstallmentId) : '');
@@ -204,7 +206,9 @@ export function Pagos({
   const visibleLoans = useMemo(() => {
     const candidates = hasLoanSearch
       ? loans
-      : loans.filter(loan => isLoanPayableStatus(loan.status) && (loan.hasCurrentMonthInstallments || loan.hasOverdueInstallments));
+      : loans.filter(loan => (includePaidLoans && ['PAGADO', 'PAGADA', 'FINALIZADO', 'CERRADO'].includes(loan.status))
+          || String(loan.id) === selectedLoanId
+          || (isLoanPayableStatus(loan.status) && (loan.hasCurrentMonthInstallments || loan.hasOverdueInstallments)));
     const name = nameFilter.trim().toLocaleLowerCase('es-PE');
     const document = documentFilter.replace(/\D/g, '');
     return candidates.filter(loan => {
@@ -214,7 +218,7 @@ export function Pagos({
       const matchesType = documentTypeFilter === 'TODOS' || loan.documentType === documentTypeFilter;
       return matchesName && matchesDocument && matchesType;
     });
-  }, [loans, hasLoanSearch, nameFilter, documentFilter, documentTypeFilter]);
+  }, [loans, hasLoanSearch, nameFilter, documentFilter, documentTypeFilter, includePaidLoans, selectedLoanId]);
 
   const judicialLoan = (loans.find(loan => String(loan.id) === selectedLoanId) ?? initialLoan)?.status === 'JUDICIAL';
   const installmentLegendItems = useMemo(() => {
@@ -243,16 +247,16 @@ export function Pagos({
           // El cronograma ya se solicita al montar el componente. No volver a
           // activar detailLoading aquí: /loans puede responder después de que
           // /schedule ya terminó y dejar la pantalla bloqueada indefinidamente.
-        } else if (!initialLoans.length) {
-          setInstallments([]);
-          setHistory([]);
-          setInstallmentId('');
-          setSelectedLoanId('');
-          setDetailLoading(false);
         } else {
-          setDetailLoading(true);
-          setSelectedLoanId(previous => initialLoans.some(loan => String(loan.id) === previous)
-            ? previous : String(initialLoans[0].id));
+          setSelectedLoanId(previous => data.some(loan => String(loan.id) === previous)
+            ? previous : String(initialLoans[0]?.id ?? ''));
+          setDetailLoading(Boolean(data.length && (initialLoans.length || selectedLoanId)));
+          if (!data.length || (!initialLoans.length && !selectedLoanId)) {
+            setInstallments([]);
+            setHistory([]);
+            setInstallmentId('');
+            setDetailLoading(false);
+          }
         }
         setLoadError('');
       })
@@ -386,11 +390,11 @@ export function Pagos({
         if (current) setDetailLoading(false);
       });
 
+    setHistoryError('');
     api<PaymentHistory[]>(`/loans/${selectedLoanId}/payments`, { signal: historyController.signal })
       .then(payments => { if (current) setHistory(payments); })
-      .catch(() => {
-        // El historial no bloquea ni oculta el cronograma.
-        if (current) setHistory([]);
+      .catch(error => {
+        if (current) setHistoryError(errorMessage(error));
       })
       .finally(() => window.clearTimeout(historyTimeout));
 
@@ -560,6 +564,7 @@ export function Pagos({
             <label className="payments-field"><span>Nombre o razón social</span><input value={nameFilter} onChange={event => setNameFilter(event.target.value)} placeholder="Buscar cliente o empresa" /></label>
             <label className="payments-field"><span>DNI o RUC</span><input value={documentFilter} onChange={event => { const value = event.target.value; if (/^\d{0,11}$/.test(value)) setDocumentFilter(value); }} inputMode="numeric" maxLength={11} placeholder="8 u 11 dígitos" /></label>
             <label className="payments-field"><span>Tipo de documento</span><select value={documentTypeFilter} onChange={event => setDocumentTypeFilter(event.target.value)}><option value="TODOS">Todos</option><option value="DNI">DNI</option><option value="RUC10">RUC 10</option><option value="RUC20">RUC 20</option></select></label>
+            <label><input type="checkbox" checked={includePaidLoans} onChange={event => setIncludePaidLoans(event.target.checked)} /> Incluir pagados</label>
             <button type="button" className="payments-button secondary" onClick={clearLoanFilters}>Limpiar filtros</button>
           </div>
           <div className="payments-alert-legend" aria-label="Leyenda de alertas de cuotas"><span className="overdue">Moroso</span><span className="today">Vence hoy</span><span className="week">Vence esta semana</span><span className="paid">Pagada</span></div>
@@ -699,6 +704,7 @@ export function Pagos({
 
         <section className="payments-panel payments-history-panel">
           <div className="payments-section-title"><div><span className="payments-step">03</span><h4>Historial de pagos</h4></div><span className="payments-history-count">{history.length} registros</span></div>
+          {historyError && <div className="payments-error" role="alert">No se pudo cargar el historial: {historyError}</div>}
           <div className="payments-table-wrap"><table className="payments-table"><thead><tr><th>Fecha</th><th>Cuota</th><th>Método</th><th>Importe</th><th>Referencia</th><th>Estado</th><th>Comprobante</th></tr></thead>
             <tbody>{history.length ? history.map(payment => <tr key={payment.id}><td>{dateLabel(payment.paidAt)}</td><td>{payment.installmentNumber ? `Cuota ${payment.installmentNumber}` : `#${payment.installmentId}`}</td><td>{modeLabel(payment.method)}</td><td><strong>{money(payment.amount)}</strong></td><td>{payment.reference || '—'}</td><td><span className="payments-status">{payment.status}</span></td><td>{payment.receipt?.startsWith('http') ? <a href={payment.receipt} target="_blank" rel="noreferrer">Ver adjunto ↗</a> : payment.receipt ? <span title={payment.receipt}>Adjunto guardado</span> : null}<button type="button" className="payments-receipt-button" disabled={!selectedLoan} onClick={() => selectedLoan && setReceiptInfo({ payment, loan: selectedLoan })}>Imprimir constancia</button></td></tr>) : <tr><td colSpan={7} className="payments-table-empty">Aún no hay pagos registrados para este préstamo.</td></tr>}</tbody>
           </table></div>
