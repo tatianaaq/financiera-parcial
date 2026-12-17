@@ -1040,3 +1040,22 @@
   background: #d3d7dd;
   color: #191c22;
 }
+
+/* Alinear los encabezados numéricos con los importes. */
+.payments-installments-table thead th:nth-child(4),
+.payments-installments-table thead th:nth-child(5),
+.payments-installments-table thead th:nth-child(6) {
+  text-align: right;
+}
+.payments-installments-table th,
+.payments-installments-table td {
+  vertical-align: middle;
+}
+.payments-installments-table th:nth-child(4),
+.payments-installments-table th:nth-child(5),
+.payments-installments-table th:nth-child(6),
+.payments-installments-table td:nth-child(4),
+.payments-installments-table td:nth-child(5),
+.payments-installments-table td:nth-child(6) {
+  white-space: nowrap;
+}
