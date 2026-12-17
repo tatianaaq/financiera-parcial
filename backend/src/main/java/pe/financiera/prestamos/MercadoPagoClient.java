@@ -129,6 +129,11 @@ class MercadoPagoClient {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("type", "online");
         body.put("processing_mode", "manual");
+        body.put("config", Map.of(
+    "payment_method", Map.of(
+        "not_allowed_types", List.of("account_money")
+    )
+));
         body.put("capture_mode", "automatic_async");
         body.put("external_reference", externalReference);
         body.put("total_amount", amount.toPlainString());
