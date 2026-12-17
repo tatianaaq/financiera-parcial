@@ -1857,3 +1857,25 @@
 .prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.judicial > td:first-child {
   border-left: 4px solid #8050bd;
 }
+
+/* Préstamos pagados en el listado y cuotas pagadas del cronograma. */
+.prestamos-table tbody tr.prestamos-loan-paid > td:not(:last-child) {
+  color: #191c22;
+  text-decoration-line: line-through;
+  text-decoration-color: #555b65;
+  text-decoration-thickness: 1px;
+}
+.prestamos-table tbody tr.prestamos-loan-paid > td strong {
+  color: #191c22;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.pagada > td {
+  background-color: #e5e7eb !important;
+  color: #191c22 !important;
+  border-color: #c9cdd3;
+  text-decoration-line: line-through;
+  text-decoration-color: #555b65;
+  text-decoration-thickness: 1px;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.pagada > td strong {
+  color: #191c22 !important;
+}

@@ -235,7 +235,8 @@ function matchesLoanListFilter(loan: Loan, filter: LoanListFilter): boolean {
     case 'JUDICIAL':
       return status === 'JUDICIAL';
     default:
-      return true;
+      return !terminal && Number(loan.pendingInstallmentCount ?? 1) > 0
+        && (Boolean(loan.hasCurrentMonthInstallments) || Boolean(loan.hasOverdueInstallments));
   }
 }
 
@@ -1512,7 +1513,7 @@ export function Prestamos({
                     const identity = loanIdentity(loan);
 
                     return (
-                        <tr key={loan.id}>
+                        <tr key={loan.id} className={matchesLoanListFilter(loan, 'PAGADO') ? 'prestamos-loan-paid' : undefined}>
                           <td className="prestamos-code">
                             {loanCode(loan.id)}
                           </td>
