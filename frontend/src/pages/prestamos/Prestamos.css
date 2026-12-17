@@ -1387,8 +1387,8 @@
 }
 
 
-/* MERCADO PAGO - GENERACIÓN Y VISUALIZACIÓN DEL QR */
-.prestamos-qr-generar-btn {
+/* Acción para abrir el formulario de pago de una cuota */
+.prestamos-pagar-btn {
   min-width: 94px;
   padding: 8px 11px;
   border: 1px solid #c8dcf4;
@@ -1402,14 +1402,9 @@
   transition: background .15s ease, border-color .15s ease;
 }
 
-.prestamos-qr-generar-btn:hover:not(:disabled) {
+.prestamos-pagar-btn:hover {
   border-color: #8eb8e8;
   background: #e1efff;
-}
-
-.prestamos-qr-generar-btn:disabled {
-  opacity: .6;
-  cursor: wait;
 }
 
 .prestamos-qr-sin-accion {
@@ -1663,4 +1658,89 @@
   .mercadopago-payment-footer button {
     width: 100%;
   }
+}
+
+/* Confirmación central después de registrar un préstamo. */
+#modal.loan-created-modal .finance-modal-body {
+  padding: 28px 30px 30px;
+}
+
+.loan-created-confirmation {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.loan-created-check {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #e7f7ed;
+  color: #16834a;
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.loan-created-confirmation h4 {
+  margin: 0;
+  color: #183657;
+  font-size: 19px;
+}
+
+.loan-created-confirmation p {
+  margin: 0 0 8px;
+  color: #6c7f95;
+  font-size: 13px;
+}
+
+.loan-created-confirmation button {
+  min-width: 210px;
+}
+
+
+/* Alerta modal de prioridad de pago: sustituye el aviso inline por una ventana con Aceptar. */
+#modal.loan-priority-modal .finance-modal-body {
+  padding: 26px 30px 30px;
+}
+
+.loan-priority-confirmation {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+  text-align: center;
+}
+
+.loan-priority-symbol {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #fff3df;
+  color: #a65b08;
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.loan-priority-confirmation h4 {
+  margin: 0;
+  color: #183657;
+  font-size: 18px;
+}
+
+.loan-priority-confirmation p {
+  max-width: 360px;
+  margin: 0 0 7px;
+  color: #6c7f95;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.loan-priority-confirmation button {
+  min-width: 180px;
 }

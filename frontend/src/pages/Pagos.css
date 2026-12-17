@@ -10,6 +10,13 @@
   align-items: center;
 }
 .payments-heading { justify-content: space-between; gap: 16px; }
+.payments-heading-actions { display: flex; align-items: center; gap: 10px; }
+.payments-page-embedded { width: 100%; }
+.payments-page-embedded .payments-heading { align-items: flex-start; }
+.payments-page-embedded .payments-overview { grid-template-columns: minmax(240px, 1.5fr) repeat(2, minmax(180px, 1fr)); }
+.payments-page-embedded .payments-loan-summary { align-items: flex-start; }
+.payments-page-embedded .payments-layout-embedded { grid-template-columns: minmax(0, 1fr); }
+.payments-page-embedded .payments-form-panel { width: 100%; }
 .payments-heading h3 { margin: 5px 0; color: #17324f; font-size: 25px; }
 .payments-heading p { margin: 0; color: #71849b; font-size: 13px; }
 .payments-eyebrow { color: #2780df; font-size: 10px; font-weight: 800; letter-spacing: .1em; }
@@ -65,6 +72,11 @@
 .payments-checkout p { margin: 4px 0; color: #758ba1; font-size: 12px; }
 .payments-checkout a, .payments-table a { color: #176fc7; font-size: 12px; font-weight: 700; text-decoration: none; }
 .payments-checkout small { max-width: 340px; color: #8292a2; font-size: 10px; line-height: 1.45; }
+.payments-checkout.is-paid { border-color: #b8e2c7; background: #f2fbf5; }
+.payments-checkout.is-paid strong { color: #237a45; font-size: 17px; }
+.payments-checkout.is-failed { border-color: #f0caca; background: #fff8f8; }
+.payments-checkout.is-failed strong { color: #a22e2e; }
+.payments-checkout-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: #dff4e6; color: #23834b; font-size: 28px; font-weight: 800; }
 .payments-installments-panel { max-height: 650px; overflow: hidden; }
 .payments-installments { display: grid; gap: 7px; max-height: 560px; overflow-y: auto; padding-right: 3px; }
 .payments-installment { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 1px solid #e8edf2; border-radius: 9px; background: white; color: #29445f; text-align: left; cursor: pointer; }
@@ -137,7 +149,9 @@
   .payments-installments { max-height: 340px; }
 }
 @media (max-width: 600px) {
-  .payments-heading { align-items: flex-start; }
+  .payments-heading { align-items: flex-start; flex-direction: column; }
+  .payments-heading-actions { width: 100%; }
+  .payments-heading-actions .payments-button { width: 100%; }
   .payments-heading h3 { font-size: 21px; }
   .payments-overview { grid-template-columns: 1fr; }
   .payments-loan-picker { grid-column: auto; }

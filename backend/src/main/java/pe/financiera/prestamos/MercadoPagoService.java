@@ -3,6 +3,7 @@ package pe.financiera.prestamos;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -23,6 +24,14 @@ record MercadoPagoCheckoutResponse(
         BigDecimal amount,
         String status,
         String checkoutUrl
+) {}
+
+record MercadoPagoOrderStatusResponse(
+        Long orderId,
+        String status,
+        boolean paid,
+        BigDecimal amount,
+        String message
 ) {}
 
 class MercadoPagoOrderConflictException extends RuntimeException {
@@ -90,7 +99,11 @@ class MercadoPagoService {
         }
 
         if (prepared.checkoutUrl() != null && !prepared.checkoutUrl().isBlank()) {
-            return response(prepared);
+            // No reutilizar un QR solo porque la base local diga PENDING.
+            // La orden puede haber vencido o sido cancelada directamente en Mercado Pago.
+            return validateReusableCheckout(
+                    prepared, installmentId, requestedAmount, normalizedPayerEmail, actor
+            );
         }
 
         MercadoPagoOrderResult result;
@@ -147,6 +160,110 @@ class MercadoPagoService {
         return saved;
     }
 
+    /**
+     * Verifica en Mercado Pago si un checkout localmente PENDING sigue siendo pagable.
+     * Si la orden venció, fue cancelada o falló, marca el estado local como terminal
+     * y crea una orden nueva. Nunca genera un segundo QR si la orden ya fue procesada
+     * o sigue en procesamiento.
+     */
+    private MercadoPagoCheckoutResponse validateReusableCheckout(
+            PreparedOrder prepared,
+            Long installmentId,
+            BigDecimal requestedAmount,
+            String normalizedPayerEmail,
+            AppUser actor
+    ) {
+        String mercadoPagoOrderId = prepared.mercadoPagoOrderId();
+        if (mercadoPagoOrderId == null || mercadoPagoOrderId.isBlank()) {
+            throw new MercadoPagoOrderConflictException(
+                    "La orden anterior no tiene identificador de Mercado Pago. No se reutilizó el QR; revisa el estado de la orden."
+            );
+        }
+
+        final JsonNode remote;
+        try {
+            remote = mercadoPagoClient.getOrder(mercadoPagoOrderId);
+        } catch (RestClientException e) {
+            log.warn("No se pudo verificar la vigencia del checkout existente: order_id={}, error={}",
+                    prepared.orderId(), e.getClass().getSimpleName());
+            throw new IllegalStateException(
+                    "No se pudo verificar si el QR anterior sigue vigente. No se generó ni reutilizó otro QR. Reintenta en unos momentos.", e
+            );
+        }
+
+        String remoteId = remote.path("id").asText("");
+        String remoteReference = remote.path("external_reference").asText("");
+        String remoteStatus = remote.path("status").asText("").toLowerCase();
+        String remoteStatusDetail = remote.path("status_detail").asText("").toLowerCase();
+        String remoteAmountText = remote.path("total_amount").asText("");
+        String remoteCurrency = remote.path("currency").asText(
+                remote.path("currency_id").asText("")
+        );
+
+        if (!mercadoPagoOrderId.equals(remoteId)
+                || !prepared.externalReference().equals(remoteReference)
+                || remoteStatus.isBlank() || remoteAmountText.isBlank()) {
+            throw new IllegalStateException(
+                    "La orden consultada en Mercado Pago no coincide con el QR guardado. No se reutilizó el enlace."
+            );
+        }
+
+        BigDecimal remoteAmount;
+        try {
+            remoteAmount = new BigDecimal(remoteAmountText).setScale(2, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("Mercado Pago devolvió un importe inválido para el QR existente.", e);
+        }
+        if (remoteAmount.compareTo(prepared.amount().setScale(2, RoundingMode.HALF_UP)) != 0) {
+            throw new IllegalStateException(
+                    "El importe de la orden remota no coincide con el importe registrado. No se reutilizó el QR."
+            );
+        }
+        if (!remoteCurrency.isBlank() && !"PEN".equalsIgnoreCase(remoteCurrency)) {
+            throw new IllegalStateException("La orden de Mercado Pago no está expresada en soles.");
+        }
+
+        switch (remoteStatus) {
+            case "created", "action_required" -> {
+                // La orden continúa vigente: se puede reutilizar su checkout_url.
+                return response(prepared);
+            }
+            case "canceled", "cancelled", "expired" -> {
+                String localStatus = "expired".equals(remoteStatus)
+                        || "expired".equals(remoteStatusDetail) ? "EXPIRED" : "CANCELED";
+                updateLocalOrderStatus(prepared.orderId(), localStatus);
+                log.info("Checkout anterior terminal; se creará uno nuevo: local_order_id={}, remote_status={}, detail={}",
+                        prepared.orderId(), remoteStatus, remoteStatusDetail);
+                return createOrder(installmentId, requestedAmount, normalizedPayerEmail, actor);
+            }
+            case "failed", "rejected" -> {
+                updateLocalOrderStatus(prepared.orderId(), "FAILED");
+                log.info("Checkout anterior rechazado; se creará uno nuevo: local_order_id={}, remote_status={}",
+                        prepared.orderId(), remoteStatus);
+                return createOrder(installmentId, requestedAmount, normalizedPayerEmail, actor);
+            }
+            case "processed", "paid", "approved" -> {
+                // Reconciliar el pago antes de permitir otro intento para la misma cuota.
+                MercadoPagoOrderStatusResponse reconciled = getOrderStatus(prepared.orderId(), actor);
+                throw new MercadoPagoOrderConflictException(
+                        reconciled.paid()
+                                ? "La orden anterior ya fue pagada y registrada. No se generó otro QR."
+                                : "Mercado Pago ya procesó la orden anterior. Espera la conciliación antes de generar otro QR."
+                );
+            }
+            case "processing" -> {
+                updateLocalOrderStatus(prepared.orderId(), "PROCESSING");
+                throw new MercadoPagoOrderConflictException(
+                        "El pago anterior sigue en procesamiento en Mercado Pago. No se generó otro QR para evitar un cobro duplicado."
+                );
+            }
+            default -> throw new MercadoPagoOrderConflictException(
+                    "Mercado Pago devolvió el estado '" + remoteStatus
+                            + "' para el QR anterior. No se generó otro QR hasta verificar el resultado."
+            );
+        }
+    }
+
     private void markRejectedCheckout(Long orderId) {
         transactions.executeWithoutResult(status -> orders.findByIdForUpdate(orderId)
                 .filter(order -> "CREATING".equals(order.status) && order.mercadoPagoOrderId == null)
@@ -162,8 +279,8 @@ class MercadoPagoService {
             String payerEmail,
             AppUser actor
     ) {
-        if (actor == null || !"ADVISOR".equals(actor.role)) {
-            throw new AccessDeniedException("Solo un asesor puede generar enlaces de pago.");
+        if (!isAdvisor(actor) || !actor.enabled) {
+            throw new AccessDeniedException("Solo un asesor habilitado puede generar enlaces de pago.");
         }
         if (actor.agency == null || !actor.agency.enabled) {
             throw new IllegalArgumentException("El asesor no tiene una sucursal habilitada.");
@@ -173,14 +290,17 @@ class MercadoPagoService {
                 .orElseThrow(() -> new IllegalArgumentException("Cuota no encontrada."));
         Loan loan = installment.loan;
 
-        if (!"ACTIVO".equals(loan.status)) {
-            throw new IllegalArgumentException("El préstamo no se encuentra activo.");
+        if (!isLoanPayable(loan.status)) {
+            throw new IllegalArgumentException("El préstamo no admite nuevos pagos por su estado actual.");
         }
         if (loan.agency == null || !loan.agency.id.equals(actor.agency.id)) {
             throw new AccessDeniedException(
                     "No puedes generar pagos para préstamos de otra sucursal."
             );
         }
+
+        // El QR tampoco puede generarse para una cuota adelantada.
+        paymentService.validateInstallmentPriority(installment, LoanCalendar.todayInLima());
 
         BigDecimal balance = installment.outstanding();
         if (balance == null || balance.signum() <= 0) {
@@ -381,6 +501,156 @@ class MercadoPagoService {
     }
 
     
+    /**
+     * Consulta el estado real de una orden en Mercado Pago. El frontend nunca
+     * decide por sí solo que un cobro fue exitoso: solo se devuelve paid=true
+     * después de verificar la orden directamente con el proveedor y registrar
+     * el pago mediante PaymentService.
+     */
+    public MercadoPagoOrderStatusResponse getOrderStatus(Long orderId, AppUser actor) {
+        if (!isAdvisor(actor) || !actor.enabled || actor.agency == null || !actor.agency.enabled) {
+            throw new AccessDeniedException("Solo un asesor habilitado puede consultar los pagos de su sucursal.");
+        }
+
+        OrderStatusSnapshot snapshot = transactions.execute(status -> {
+            MercadoPagoOrder order = orders.findByIdForUpdate(orderId)
+                    .orElseThrow(() -> new IllegalArgumentException("Orden de Mercado Pago no encontrada."));
+            if (order.loan == null || order.loan.agency == null
+                    || !order.loan.agency.id.equals(actor.agency.id)) {
+                throw new AccessDeniedException("No puedes consultar pagos de otra sucursal.");
+            }
+            return new OrderStatusSnapshot(
+                    order.id,
+                    order.mercadoPagoOrderId,
+                    order.externalReference,
+                    order.amount,
+                    order.status,
+                    order.payment != null
+            );
+        });
+
+        // Solo declarar éxito si el pago local ya está asociado a la orden.
+        // Un estado remoto/local PAID sin Payment todavía debe reconciliarse
+        // consultando Mercado Pago; no basta con confiar en el texto del estado.
+        if (snapshot.paid()) {
+            return statusResponse(snapshot.orderId(), "PAID", true, snapshot.amount(),
+                    "Pago confirmado por Mercado Pago.");
+        }
+        if (snapshot.mercadoPagoOrderId() == null || snapshot.mercadoPagoOrderId().isBlank()) {
+            return statusResponse(snapshot.orderId(), snapshot.localStatus(), false, snapshot.amount(),
+                    "La orden todavía se está creando. Espera unos segundos.");
+        }
+
+        JsonNode remoteOrder = mercadoPagoClient.getOrder(snapshot.mercadoPagoOrderId());
+        String remoteId = remoteOrder.path("id").asText("");
+        String remoteReference = remoteOrder.path("external_reference").asText("");
+        String remoteStatus = remoteOrder.path("status").asText("").toLowerCase();
+        String remoteAmountText = remoteOrder.path("total_amount").asText("");
+
+        if (!snapshot.mercadoPagoOrderId().equals(remoteId)
+                || !snapshot.externalReference().equals(remoteReference)
+                || remoteStatus.isBlank() || remoteAmountText.isBlank()) {
+            throw new IllegalStateException(
+                    "La información de la orden consultada no coincide con el cobro registrado."
+            );
+        }
+
+        BigDecimal remoteAmount;
+        try {
+            remoteAmount = new BigDecimal(remoteAmountText).setScale(2, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException("Mercado Pago devolvió un importe inválido.", e);
+        }
+        BigDecimal expectedAmount = snapshot.amount().setScale(2, RoundingMode.HALF_UP);
+        if (remoteAmount.compareTo(expectedAmount) != 0) {
+            throw new IllegalStateException(
+                    "El importe confirmado por Mercado Pago no coincide con el importe de la orden."
+            );
+        }
+        // Orders API devuelve la moneda en `currency`; `currency_id` se conserva
+        // como alternativa para respuestas antiguas/compatibles.
+        String currency = remoteOrder.path("currency").asText(
+                remoteOrder.path("currency_id").asText("")
+        );
+        if (!currency.isBlank() && !"PEN".equalsIgnoreCase(currency)) {
+            throw new IllegalStateException("La orden de Mercado Pago no está expresada en soles.");
+        }
+
+        if ("approved".equals(remoteStatus) || "paid".equals(remoteStatus) || "processed".equals(remoteStatus)) {
+            String operationRef = remoteOrder.path("id").asText(snapshot.mercadoPagoOrderId());
+            transactions.executeWithoutResult(status -> {
+                MercadoPagoOrder order = orders.findByIdForUpdate(orderId)
+                        .orElseThrow(() -> new IllegalArgumentException("Orden de Mercado Pago no encontrada."));
+                if (order.loan == null || order.loan.agency == null
+                        || !order.loan.agency.id.equals(actor.agency.id)) {
+                    throw new AccessDeniedException("No puedes registrar pagos de otra sucursal.");
+                }
+                paymentService.processApprovedMercadoPagoOrder(order, remoteAmount, operationRef);
+                order.status = "PAID";
+                orders.save(order);
+            });
+            return statusResponse(orderId, "PAID", true, expectedAmount,
+                    "Pago confirmado por Mercado Pago.");
+        }
+
+        String localStatus;
+        String message;
+        switch (remoteStatus) {
+            case "created", "action_required" -> {
+                localStatus = "PENDING";
+                message = "El pago todavía está pendiente. Esperando confirmación de Mercado Pago.";
+            }
+            case "processing" -> {
+                localStatus = "PROCESSING";
+                message = "Mercado Pago está procesando el pago.";
+            }
+            case "rejected", "failed" -> {
+                localStatus = "FAILED";
+                message = "Mercado Pago no aprobó el pago. Puedes generar una nueva orden.";
+            }
+            case "cancelled", "canceled" -> {
+                localStatus = "CANCELED";
+                message = "La orden de pago fue cancelada.";
+            }
+            case "expired" -> {
+                localStatus = "EXPIRED";
+                message = "El QR venció. Genera una nueva orden para volver a intentar el pago.";
+            }
+            default -> {
+                localStatus = "PROCESSING";
+                message = "Todavía no se recibió una confirmación definitiva de Mercado Pago.";
+            }
+        }
+
+        final String statusToSave = localStatus;
+        transactions.executeWithoutResult(status -> {
+            MercadoPagoOrder order = orders.findByIdForUpdate(orderId)
+                    .orElseThrow(() -> new IllegalArgumentException("Orden de Mercado Pago no encontrada."));
+            // Nunca degradar una orden que ya fue conciliada como pagada.
+            if (order.payment == null && !"PAID".equalsIgnoreCase(order.status)) {
+                order.status = statusToSave;
+                orders.save(order);
+            }
+        });
+
+        return statusResponse(orderId, localStatus, false, expectedAmount, message);
+    }
+
+    private MercadoPagoOrderStatusResponse statusResponse(
+            Long orderId, String status, boolean paid, BigDecimal amount, String message
+    ) {
+        return new MercadoPagoOrderStatusResponse(orderId, status, paid, amount, message);
+    }
+
+    private record OrderStatusSnapshot(
+            Long orderId,
+            String mercadoPagoOrderId,
+            String externalReference,
+            BigDecimal amount,
+            String localStatus,
+            boolean paid
+    ) {}
+
 public void processWebhookEvent(JsonNode payload) {
     if (payload == null) {
         return;
@@ -527,6 +797,20 @@ public void processWebhookEvent(JsonNode payload) {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Orden de Mercado Pago no encontrada: " + mpOrderId
                 ));
+    }
+
+    private boolean isLoanPayable(String status) {
+        if (status == null) return false;
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        return !List.of("JUDICIAL", "FINALIZADO", "PAGADO", "PAGADA", "CANCELADO", "CERRADO")
+                .contains(normalized);
+    }
+
+    private boolean isAdvisor(AppUser actor) {
+        if (actor == null || actor.role == null) return false;
+        String role = actor.role.trim().toUpperCase(Locale.ROOT);
+        if (role.startsWith("ROLE_")) role = role.substring(5);
+        return "ADVISOR".equals(role);
     }
 
     private String titleFor(Installment installment, Loan loan) {

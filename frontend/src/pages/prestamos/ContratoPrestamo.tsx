@@ -1,177 +1,220 @@
-import { useEffect } from 'react';
+import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { Installment, Loan } from '../../types/models';
 import { money } from '../../api/api';
+import type { Installment, Loan } from '../../types/models';
 import { loanIdentity } from '../../utils/loanIdentity';
 import { Modal } from '../../components/Modal';
 import './ContratoPrestamo.css';
 
 type Props = { loan: Loan; rows: Installment[]; onClose: () => void };
 
-type DatosFinanciera = {
-  razonSocial: string;
-  ruc: string;
-  domicilio: string;
-  representante: string;
-  cargo: string;
+type ContractClause = { title: string; body: string };
+
+const formatearFecha = (value: string) => {
+  if (!value) return 'No registrada';
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return value;
+  return new Intl.DateTimeFormat('es-PE', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12)));
 };
-
-// Datos institucionales: se configuran UNA SOLA VEZ en el frontend desplegado.
-// Nunca deben rellenarse con datos inventados ni pedirse al asesor en cada contrato.
-const datosFinanciera: DatosFinanciera = {
-  razonSocial: (import.meta.env.VITE_CONTRATO_RAZON_SOCIAL || '').trim(),
-  ruc: (import.meta.env.VITE_CONTRATO_RUC || '').trim(),
-  domicilio: (import.meta.env.VITE_CONTRATO_DOMICILIO || '').trim(),
-  representante: (import.meta.env.VITE_CONTRATO_REPRESENTANTE || '').trim(),
-  cargo: (import.meta.env.VITE_CONTRATO_CARGO_REPRESENTANTE || '').trim(),
-};
-
-// El contrato solo será definitivo si la información institucional y la del préstamo están completas.
-// Si algo falta, permitimos imprimir una copia marcada como BORRADOR, nunca un contrato final ficticio.
-const campoVerificado = (valor: string) => valor || '____________________________';
-const rucVerificado = (ruc: string) => /^\d{11}$/.test(ruc) ? ruc : '____________________________';
-
-const numeroContrato = (id: number) => `PR-${String(id).padStart(6, '0')}`;
-
-function fechaCivil(value?: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value || '');
-  if (!match) return 'fecha no registrada';
-  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
-  if (Number.isNaN(date.getTime())) return 'fecha no registrada';
-  return new Intl.DateTimeFormat('es-PE', {
-    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
-  }).format(date);
-}
-function fechaEmision(): string {
-  return new Intl.DateTimeFormat('es-PE', {
-    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'America/Lima',
-  }).format(new Date());
-}
-function tasaAnual(rate?: number): string {
-  return rate == null ? 'no registrada' : `${(Number(rate) * 100).toLocaleString('es-PE', { maximumFractionDigits: 4 })} %`;
-}
+const hoyEnLima = () => new Intl.DateTimeFormat('es-PE', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Lima' }).format(new Date());
+const nroPrestamo = (id: number) => `PR-${String(id).padStart(6, '0')}`;
+const tasa = (valor?: number) => valor == null ? 'No consta' : `${(valor * 100).toLocaleString('es-PE', { maximumFractionDigits: 2 })} %`;
+const soloDigitos = (valor: string, longitud: number) => valor.replace(/\D/g, '').slice(0, longitud);
 
 /**
- * Contrato redactado para lectura y firma en papel, inspirado en el PDF de referencia.
- * No contiene formularios ni tablas: los datos proceden del préstamo y de la
- * configuración institucional. Imprimir NO registra firma ni acredita desembolso.
+ * Plantilla orientada a impresión basada en "Contrato de Préstamo Personal" del equipo.
+ * Se trata de un BORRADOR: imprimir no registra una firma ni genera aceptación legal.
+ * Datos financieros: préstamo y cuotas de la API; datos legales del prestamista: introducción manual.
+ * La persona que lo utilice debe verificar el mandato de representación de empresas (RUC 20).
  */
 export function ContratoPrestamo({ loan, rows, onClose }: Props) {
-  // Aislar las reglas de impresión para no afectar «Imprimir cronograma».
-  useEffect(() => {
-    document.body.classList.add('contrato-texto-print-active');
-    return () => document.body.classList.remove('contrato-texto-print-active');
-  }, []);
+  const id = loanIdentity(loan);
+  const [entidad, setEntidad] = useState('');
+  const [rucEntidad, setRucEntidad] = useState('');
+  const [domicilioEntidad, setDomicilioEntidad] = useState('');
+  const [representanteEntidad, setRepresentanteEntidad] = useState('');
+  const [cargoEntidad, setCargoEntidad] = useState('');
+  const [documentoEntidad, setDocumentoEntidad] = useState('');
+  const [domicilioPrestatario, setDomicilioPrestatario] = useState('');
+  const [telefonoPrestatario, setTelefonoPrestatario] = useState('');
+  const [representanteCliente, setRepresentanteCliente] = useState(id.representative || '');
+  const [dniRepresentanteCliente, setDniRepresentanteCliente] = useState(id.isRuc20 ? id.responsibleDni : '');
+  const [cargoRepresentanteCliente, setCargoRepresentanteCliente] = useState('');
+  const [lugar, setLugar] = useState(loan.agency);
+  const [conformidad, setConformidad] = useState(false);
 
-  const identidad = loanIdentity(loan);
-  const numero = numeroContrato(loan.id);
-  const cuotas = [...rows].sort((a, b) => a.number - b.number);
-  const intereses = cuotas.reduce((sum, cuota) => sum + Number(cuota.interest || 0), 0);
-  const total = cuotas.reduce((sum, cuota) => sum + Number(cuota.principal || 0) + Number(cuota.interest || 0), 0);
-  const primera = cuotas[0];
-  const ultima = cuotas[cuotas.length - 1];
-  const tipo = identidad.isRuc20 ? 'CONTRATO DE PRÉSTAMO A EMPRESA' : 'CONTRATO DE PRÉSTAMO PERSONAL';
-  const personaQueFirma = identidad.isRuc20 ? identidad.representative?.trim() || '' : identidad.name;
-  const documentoFirmante = identidad.isRuc20 ? `DNI N.° ${identidad.responsibleDni}` : identidad.document;
-  const ciudad = loan.agency?.trim() || 'sede no registrada';
-  const declaracionCompromiso = identidad.isRuc20
-    ? <>Yo, <strong>{personaQueFirma || 'REPRESENTANTE NO REGISTRADO'}</strong>, identificado(a) con <strong>{documentoFirmante}</strong>, actuando en representación de <strong>{identidad.name}</strong>, identificada con <strong>{identidad.document}</strong>, declaro conocer las condiciones de este préstamo y, en nombre de la empresa y dentro de mis facultades de representación, <strong>me comprometo a cumplir el pago de las cuotas establecidas en el cronograma adjunto</strong>, en las fechas e importes correspondientes. Esta declaración se refiere a la obligación de la empresa y no constituye, por sí sola, una garantía personal del representante.</>
-    : <>Yo, <strong>{identidad.name}</strong>, identificado(a) con <strong>{identidad.document}</strong>, declaro conocer las condiciones del crédito N.° <strong>{numero}</strong> y <strong>me comprometo a devolver el capital prestado y pagar las cuotas en los importes y fechas indicados en el cronograma adjunto</strong>. Reconozco que dicho cronograma forma parte del contrato y que cualquier pago deberá contar con su respectiva constancia.</>;
+  const cuotasOrdenadas = [...rows].sort((a, b) => a.number - b.number);
+  const capitalCuotas = cuotasOrdenadas.reduce((ac, row) => ac + Number(row.principal || 0), 0);
+  const intereses = cuotasOrdenadas.reduce((ac, row) => ac + Number(row.interest || 0), 0);
+  const total = capitalCuotas + intereses;
+  const montoPrimeraCuota = cuotasOrdenadas.length ? Number(cuotasOrdenadas[0].principal) + Number(cuotasOrdenadas[0].interest) : 0;
+  const cuotaVariable = cuotasOrdenadas.some(row => Math.abs(Number(row.principal) + Number(row.interest) - montoPrimeraCuota) > 0.01);
+  const tipoContrato = id.isRuc20 ? 'Contrato de Préstamo a Persona Jurídica' : 'Contrato de Préstamo Personal';
+  const numero = nroPrestamo(loan.id);
+  const fechaFirma = hoyEnLima();
+  const primerVencimiento = cuotasOrdenadas.length ? formatearFecha(cuotasOrdenadas[0].dueDate) : 'Sin cronograma';
+  const ultimoVencimiento = cuotasOrdenadas.length ? formatearFecha(cuotasOrdenadas[cuotasOrdenadas.length - 1].dueDate) : 'Sin cronograma';
+  const documentoCliente = id.document;
+  const dniResponsable = id.responsibleDni;
+  const representanteEmpresa = representanteCliente.trim() || '[REPRESENTANTE PENDIENTE]';
 
   const pendientes = [
-    !datosFinanciera.razonSocial && 'razón social de la financiera',
-    !/^\d{11}$/.test(datosFinanciera.ruc) && 'RUC de la financiera',
-    !datosFinanciera.domicilio && 'domicilio de la financiera',
-    !datosFinanciera.representante && 'representante de la financiera',
-    !datosFinanciera.cargo && 'cargo del representante',
-    !identidad.name?.trim() && 'nombre del prestatario',
-    identidad.document.includes('no disponible') && 'documento del prestatario',
-    identidad.isRuc20 && !identidad.representative?.trim() && 'representante de la empresa prestataria',
-    identidad.isRuc20 && !/^\d{8}$/.test(identidad.responsibleDni) && 'DNI del representante de la empresa',
-    loan.annualRate == null && 'tasa anual registrada',
-    !Number.isFinite(Number(loan.principal)) || Number(loan.principal) <= 0 ? 'capital del préstamo' : '',
-    !cuotas.length && 'cronograma de cuotas',
-    !loan.disbursedAt && 'fecha del desembolso registrada',
+    !entidad.trim() && 'razón social de la financiera',
+    !/^\d{11}$/.test(rucEntidad) && 'RUC de 11 dígitos de la financiera',
+    !domicilioEntidad.trim() && 'domicilio de la financiera',
+    !representanteEntidad.trim() && 'representante de la financiera',
+    !cargoEntidad.trim() && 'cargo del representante de la financiera',
+    !/^\d{8}$/.test(documentoEntidad) && 'DNI del representante de la financiera',
+    !domicilioPrestatario.trim() && 'domicilio del prestatario',
+    !lugar.trim() && 'lugar de celebración',
+    id.isRuc20 && !representanteCliente.trim() && 'representante de la empresa prestataria',
+    id.isRuc20 && !/^\d{8}$/.test(dniRepresentanteCliente) && 'DNI del representante de la empresa',
+    id.isRuc20 && !cargoRepresentanteCliente.trim() && 'cargo del representante de la empresa',
+    loan.annualRate == null && 'TEA registrada en el préstamo',
+    !cuotasOrdenadas.length && 'cronograma del préstamo',
+    !conformidad && 'confirmación de revisión',
   ].filter(Boolean) as string[];
+  const imprimirHabilitado = pendientes.length === 0;
 
-  const esBorrador = pendientes.length > 0;
+  const descripcionCliente = id.isRuc20
+    ? `${id.name}, identificada con ${documentoCliente}, con domicilio en ${domicilioPrestatario || '[DOMICILIO]'}, representada por ${representanteEmpresa}, identificado(a) con DNI N.° ${dniRepresentanteCliente || '[DNI]'}, en su calidad de ${cargoRepresentanteCliente || '[CARGO]'}, cuya representación y facultades deben verificarse antes de la firma`
+    : `${id.name}, identificado(a) con ${documentoCliente}${id.isRuc ? ` y DNI N.° ${dniResponsable}` : ''}, con domicilio en ${domicilioPrestatario || '[DOMICILIO]'}${telefonoPrestatario ? ` y celular ${telefonoPrestatario}` : ''}`;
 
-  const denominacionPrestatario = identidad.isRuc20
-    ? `la empresa ${identidad.name}, identificada con ${identidad.document}, representada para la suscripción por ${personaQueFirma || 'representante pendiente de verificación'}, con DNI N.° ${identidad.responsibleDni}`
-    : `${identidad.name}, identificado(a) con ${identidad.document}${identidad.isRuc ? `, cuyo DNI asociado es ${identidad.responsibleDni}` : ''}`;
+  const clausulas: ContractClause[] = [
+    {
+      title: 'Objeto del contrato',
+      body: `Por el presente contrato, LA FINANCIERA otorga a EL PRESTATARIO un préstamo por ${money(loan.principal)}. EL PRESTATARIO se compromete expresamente a devolver el capital y pagar los intereses convenidos conforme a las fechas e importes detallados en el cronograma de pagos, que forma parte integrante del presente documento.`,
+    },
+    {
+      title: 'Desembolso y conformidad',
+      body: `El sistema registra como fecha de desembolso el ${formatearFecha(loan.disbursedAt)}. La entrega efectiva de los fondos deberá acreditarse con su constancia correspondiente. Al firmar, EL PRESTATARIO declara haber recibido y revisado la información relativa a las condiciones económicas y el cronograma anexo.`,
+    },
+    {
+      title: 'Obligación de pago',
+      body: `EL PRESTATARIO asume la obligación de pagar ${cuotasOrdenadas.length} cuotas en las fechas señaladas en el cronograma anexo, desde el ${primerVencimiento} hasta el ${ultimoVencimiento}. Cada abono deberá quedar registrado, con su fecha, importe y aplicación a capital e intereses. La firma de este documento expresa el compromiso de cumplimiento de las obligaciones de pago aquí detalladas.`,
+    },
+    {
+      title: 'Pagos adelantados o anticipados',
+      body: 'EL PRESTATARIO podrá solicitar pagos anticipados totales o parciales. El sistema deberá reflejar el importe recibido y la actualización de capital e intereses que corresponda conforme a las normas aplicables y a las condiciones pactadas, y la entidad entregará constancia de la operación.',
+    },
+    {
+      title: 'Nuevas operaciones de crédito',
+      body: 'La suscripción de este contrato no implica aprobación automática de nuevas operaciones. Cualquier préstamo posterior, aun en otra agencia, estará sujeto a una nueva evaluación y al límite nacional de exposición que la entidad tenga aprobado y vigente para el cliente.',
+    },
+    {
+      title: 'Incumplimiento',
+      body: 'Ante un atraso, LA FINANCIERA podrá gestionar la cobranza por medios permitidos. La existencia, tasa y cálculo de cualquier interés moratorio, comisión o cargo adicional deberán haber sido previamente informados y pactados cuando corresponda, y ajustarse a la normativa aplicable. Este documento no establece por sí solo una penalidad adicional.',
+    },
+    {
+      title: 'Veracidad y documentos',
+      body: 'EL PRESTATARIO declara que los datos entregados para su identificación y evaluación son veraces. Tratándose de una persona jurídica, quien suscribe en su representación declara contar con facultades suficientes, las cuales deberán ser comprobadas documentalmente por LA FINANCIERA antes de formalizar el préstamo.',
+    },
+    {
+      title: 'Tratamiento de datos personales',
+      body: 'La información personal vinculada al crédito será tratada conforme a la legislación aplicable y a la información de privacidad comunicada por LA FINANCIERA. Este contrato no sustituye los avisos ni las autorizaciones específicas que resulten exigibles.',
+    },
+    {
+      title: 'Domicilios y comunicaciones',
+      body: 'Para comunicaciones vinculadas al préstamo, las partes señalan los domicilios identificados en la comparecencia. Cualquier modificación deberá comunicarse a la contraparte por un medio verificable. Las reglas de competencia y protección del consumidor aplicables prevalecerán sobre cualquier acuerdo contrario.',
+    },
+    {
+      title: 'Aceptación y entrega de copia',
+      body: 'Las partes manifiestan su conformidad con las condiciones expresamente detalladas al suscribir el contrato. EL PRESTATARIO reconoce su compromiso de pago conforme al cronograma anexo y deberá recibir un ejemplar íntegro del contrato, su información económica complementaria y el cronograma.',
+    },
+  ];
 
-  const cabecera = (pagina: number) => <header className="contrato-texto-encabezado">
-    <div className="contrato-texto-marca"><span className="contrato-texto-monograma">PC</span><span><b>Préstamo Castillo</b><small>Gestión de créditos</small></span></div>
-    <span className="contrato-texto-referencia">Contrato N.° {numero}{esBorrador && <small className="contrato-texto-marca-borrador"> · BORRADOR</small>}</span>
-    <span className="contrato-texto-pagina">{pagina} / 3</span>
-  </header>;
-
-  const clausula = (n: string, titulo: string, contenido: React.ReactNode) => <section className="contrato-texto-clausula">
-    <h2>{n}. {titulo}</h2>
-    <p>{contenido}</p>
-  </section>;
-
-  function imprimirContrato() {
-    // El navegador utiliza este nombre al guardar como PDF (sin incluir DNI ni RUC).
-    const original = document.title;
-    document.title = `Prestamo_Castillo_Contrato_${numero}`;
-    const restaurar = () => { document.title = original; };
-    window.addEventListener('afterprint', restaurar, { once: true });
-    window.print();
+  function encabezado(pagina: string, completo = false) {
+    return <header className={`contrato-pagina-cabecera ${completo ? 'contrato-pagina-principal' : ''}`}>
+      <div className="contrato-marca"><span className="contrato-marca-icono">F</span><span><strong>Financiera</strong><small>Gestión de créditos</small></span></div>
+      <div className="contrato-nombre-corto">{completo ? '' : tipoContrato}</div>
+      {completo && <div className="contrato-titulo-principal"><h1>{tipoContrato}</h1><p><strong>N.º {numero}</strong> · {lugar || '[CIUDAD]'}, {fechaFirma}</p></div>}
+      <span className="contrato-pagina-etiqueta">{pagina}</span>
+    </header>;
   }
 
-  const documento = <article className="contrato-texto-documento" aria-label={`Contrato de préstamo ${numero} listo para impresión`}>
-    <section className="contrato-texto-hoja">
-      {cabecera(1)}
-      <div className="contrato-texto-cuerpo">
-        <p className="contrato-texto-nombre-comercial">PRÉSTAMO CASTILLO</p>
-        <h1>{tipo}</h1>
-        <p className="contrato-texto-centro">N.° {numero} · {ciudad}, {fechaEmision()}</p>
-        <h2 className="contrato-texto-subtitulo">COMPARECENCIA DE LAS PARTES</h2>
-        <p>Conste por el presente documento el contrato de préstamo que celebran, de una parte, <strong>{campoVerificado(datosFinanciera.razonSocial)}</strong>, identificada con RUC N.° <strong>{rucVerificado(datosFinanciera.ruc)}</strong>, con domicilio en <strong>{campoVerificado(datosFinanciera.domicilio)}</strong>, debidamente representada por <strong>{campoVerificado(datosFinanciera.representante)}</strong>, en su calidad de <strong>{campoVerificado(datosFinanciera.cargo)}</strong>, a quien en adelante se denominará <strong>LA ENTIDAD PRESTAMISTA</strong>; y, de la otra parte, <strong>{denominacionPrestatario}</strong>, a quien en adelante se denominará <strong>EL PRESTATARIO</strong>; en los términos y condiciones siguientes.</p>
-        <h2 className="contrato-texto-subtitulo">CONDICIONES PARTICULARES DEL PRÉSTAMO</h2>
-        <p>LA ENTIDAD PRESTAMISTA registra a favor de EL PRESTATARIO el préstamo N.° <strong>{numero}</strong> por un capital de <strong>{money(loan.principal)}</strong>, con una tasa efectiva anual (TEA) de <strong>{tasaAnual(loan.annualRate)}</strong>. El crédito se pagará en <strong>{cuotas.length} cuotas</strong> de acuerdo con el cronograma entregado como anexo. La fecha de desembolso registrada es el <strong>{fechaCivil(loan.disbursedAt)}</strong>; el primer vencimiento corresponde al <strong>{fechaCivil(primera?.dueDate)}</strong> y el último al <strong>{fechaCivil(ultima?.dueDate)}</strong>. Los intereses programados ascienden a <strong>{money(intereses)}</strong> y el importe total programado es <strong>{money(total)}</strong>. Los importes exactos de cada cuota constan en el cronograma adjunto.</p>
-        {clausula('PRIMERA', 'OBJETO DEL CONTRATO', <>Por el presente contrato, LA ENTIDAD PRESTAMISTA concede a EL PRESTATARIO el préstamo descrito en las condiciones particulares, y EL PRESTATARIO <strong>asume de manera expresa el compromiso de devolver la totalidad del capital y pagar los intereses pactados</strong>, en los importes y vencimientos establecidos. El cronograma de pagos, que se entrega por separado para su impresión y firma o recepción, forma parte integrante de este contrato.</>)}
-        {clausula('SEGUNDA', 'DESEMBOLSO Y CONFORMIDAD', <>Las partes toman como referencia la fecha de desembolso registrada en el sistema. La entrega efectiva del dinero deberá sustentarse con el comprobante o constancia correspondiente. Antes de la suscripción, EL PRESTATARIO podrá revisar el monto recibido, la tasa, el número de cuotas, las fechas de pago y el total programado. La impresión de este documento, por sí sola, no acredita desembolso ni firma.</>)}
-      </div>
-      <footer className="contrato-texto-pie">Préstamo Castillo · Gestión de créditos <span>Contrato N.° {numero}</span><span>Página 1 de 3</span></footer>
-    </section>
-    <section className="contrato-texto-hoja">
-      {cabecera(2)}
-      <div className="contrato-texto-cuerpo">
-        {clausula('TERCERA', 'DECLARACIÓN DE COMPROMISO DE PAGO', declaracionCompromiso)}
-        {clausula('CUARTA', 'PAGOS ADELANTADOS Y ANTICIPADOS', <>EL PRESTATARIO podrá solicitar adelantos de cuotas o pagos anticipados, parciales o totales, de acuerdo con las condiciones y reglas aplicables al crédito. LA ENTIDAD PRESTAMISTA registrará el importe recibido, su aplicación a la deuda y, cuando corresponda, la variación de intereses o del cronograma. EL PRESTATARIO podrá solicitar una constancia del pago efectuado y el saldo actualizado.</>)}
-        {clausula('QUINTA', 'NUEVAS OPERACIONES DE CRÉDITO', <>La existencia de este préstamo no garantiza la concesión de otros créditos. Cualquier nueva solicitud estará sujeta a evaluación, verificación de obligaciones vigentes y a los límites internos de financiamiento aplicables al cliente y a la sucursal. Los préstamos otorgados en distintas agencias podrán ser considerados conjuntamente para esta evaluación. Ninguna nueva operación se entenderá aprobada por la sola firma del presente contrato.</>)}
-        {clausula('SEXTA', 'INCUMPLIMIENTO DE LAS OBLIGACIONES', <>Si EL PRESTATARIO no cancela una cuota en la fecha prevista, LA ENTIDAD PRESTAMISTA podrá registrar la situación de atraso y realizar las gestiones de comunicación y cobranza que resulten legalmente procedentes. No podrán exigirse intereses moratorios, penalidades, comisiones ni otros cargos que no hayan sido válidamente informados, pactados y permitidos por la normativa aplicable. Los pagos posteriores y cualquier regularización deberán quedar asentados en el historial del crédito.</>)}
-        {clausula('SÉPTIMA', 'VERACIDAD DE LA INFORMACIÓN', <>EL PRESTATARIO declara que los datos y documentos presentados para su identificación y evaluación corresponden a información verdadera y actualizada. Cuando el préstamo se contrate a nombre de una persona jurídica, quien suscriba en su representación deberá contar con las facultades suficientes para obligarla. Las partes se comprometen a comunicar las modificaciones relevantes de sus datos de contacto o representación.</>)}
-      </div>
-      <footer className="contrato-texto-pie">Préstamo Castillo · Gestión de créditos <span>Contrato N.° {numero}</span><span>Página 2 de 3</span></footer>
-    </section>
-    <section className="contrato-texto-hoja">
-      {cabecera(3)}
-      <div className="contrato-texto-cuerpo contrato-texto-cuerpo-final">
-        {clausula('OCTAVA', 'TRATAMIENTO DE DATOS PERSONALES', <>Los datos personales proporcionados durante la evaluación y ejecución del crédito serán tratados para la gestión contractual, seguimiento de pagos y cumplimiento de las obligaciones que correspondan, de conformidad con la información de privacidad entregada al titular y la normativa aplicable. Las finalidades que requieran consentimiento independiente no se considerarán autorizadas por la sola impresión de este documento.</>)}
-        {clausula('NOVENA', 'DOMICILIO Y COMUNICACIONES', <>Las partes podrán cursarse comunicaciones relacionadas con el crédito por los canales y domicilios registrados y válidamente informados. Toda controversia será atendida conforme a las normas imperativas y a las autoridades competentes que resulten aplicables. Ninguna estipulación de este documento limitará derechos que la ley reconozca a EL PRESTATARIO.</>)}
-        {clausula('DÉCIMA', 'LECTURA Y ACEPTACIÓN', <>Las partes declaran que han tenido oportunidad de leer el presente contrato, conocer las condiciones económicas de la operación y revisar el cronograma que lo acompaña. <strong>Al suscribirlo, EL PRESTATARIO acepta el compromiso de cumplir puntualmente sus obligaciones de pago</strong>, y LA ENTIDAD PRESTAMISTA se obliga a entregar los comprobantes y documentos que correspondan. La aceptación se perfeccionará mediante la suscripción efectiva por las partes autorizadas.</>)}
-        <p className="contrato-texto-conformidad">Se emite el presente documento en <strong>{ciudad}</strong>, el <strong>{fechaEmision()}</strong>, para su lectura y posterior suscripción física por las partes que corresponda.</p>
-        <div className="contrato-texto-firmas">
-          <div className="contrato-texto-firmante"><div className="contrato-texto-area-firma"><span className="contrato-texto-huella">Huella</span></div><div className="contrato-texto-linea"/><strong>{identidad.isRuc20 ? 'REPRESENTANTE DEL PRESTATARIO' : 'EL PRESTATARIO'}</strong><span>{personaQueFirma || 'Representante no registrado'}</span><span>{documentoFirmante}</span>{identidad.isRuc20 && <small>Por {identidad.name}</small>}</div>
-          <div className="contrato-texto-firmante"><div className="contrato-texto-area-firma"/><div className="contrato-texto-linea"/><strong>LA ENTIDAD PRESTAMISTA</strong><span>{campoVerificado(datosFinanciera.representante)}</span><span>{campoVerificado(datosFinanciera.cargo)}</span><small>{campoVerificado(datosFinanciera.razonSocial)}</small></div>
+  function pie(pagina: string) {
+    return <footer className="contrato-pagina-pie"><span>Financiera · Gestión de créditos</span><span>Contrato N.º {numero}</span><span>{pagina}</span></footer>;
+  }
+
+  function clausula(num: number) {
+    const c = clausulas[num - 1];
+    return <section className="contrato-clausula" key={num}><div className="contrato-clausula-encabezado"><span className="contrato-numero-clausula">{num}</span><span className="contrato-clausula-rotulo">CLÁUSULA {['PRIMERA', 'SEGUNDA', 'TERCERA', 'CUARTA', 'QUINTA', 'SEXTA', 'SÉPTIMA', 'OCTAVA', 'NOVENA', 'DÉCIMA'][num - 1]}</span><b>{c.title}</b></div><p>{c.body}</p></section>;
+  }
+
+  const documento = (
+    <article className="contrato-impresion" aria-label="Contrato imprimible, pendiente de firma">
+      <section className="contrato-hoja">
+        {encabezado('Página 1 de 3', true)}
+        <div className="contrato-hoja-contenido">
+          <h2>COMPARECENCIA DE LAS PARTES</h2>
+          <p>Conste por el presente documento el {tipoContrato} que celebran, de una parte, <b>{entidad || '[RAZÓN SOCIAL DE LA FINANCIERA]'}</b>, identificada con RUC N.° {rucEntidad || '[RUC]'}, con domicilio en {domicilioEntidad || '[DOMICILIO]'}, con agencia en {loan.agency}, debidamente representada por {representanteEntidad || '[REPRESENTANTE]'}, identificado(a) con DNI N.° {documentoEntidad || '[DNI]'}, en su condición de {cargoEntidad || '[CARGO]'}, a quien se denominará <b>LA FINANCIERA</b>; y de la otra parte, <b>{descripcionCliente}</b>, a quien se denominará <b>EL PRESTATARIO</b>, en las siguientes condiciones:</p>
+          <h2>CONDICIONES PARTICULARES DEL PRÉSTAMO</h2>
+          <div className="contrato-condiciones">
+            <p>Se registra el préstamo N.° <b>{numero}</b> por un monto de <b>{money(loan.principal)}</b>, con tasa efectiva anual (TEA) de <b>{tasa(loan.annualRate)}</b>. Su cancelación está programada en <b>{loan.installments} cuotas</b> cada 30 días conforme al cronograma anexo. {cuotaVariable ? 'Los importes de cada cuota figuran en el anexo.' : `La cuota programada es de ${money(montoPrimeraCuota)}.`} El desembolso consta con fecha <b>{formatearFecha(loan.disbursedAt)}</b>; el primer vencimiento será el <b>{primerVencimiento}</b> y el último el <b>{ultimoVencimiento}</b>. Los intereses programados ascienden a <b>{money(intereses)}</b> y el total programado (capital e interés) asciende a <b>{money(total)}</b>.</p>
+            <p className="contrato-nota-condiciones">TCEA, comisiones, seguros y gastos, de resultar aplicables: deben constar en una hoja resumen validada y entregada junto con el contrato. Esta plantilla no presupone importes no registrados.</p>
+          </div>
+          {clausula(1)}
+          {clausula(2)}
         </div>
-        <p className="contrato-texto-anexo"><strong>ANEXO:</strong> El cronograma de pagos del préstamo N.° {numero} se imprime desde la opción «Imprimir cronograma» del sistema y se adjunta a este contrato.</p>
-        <p className="contrato-texto-aviso">Documento generado por Préstamo Castillo. Pendiente de la firma de las partes. El texto contractual debe ser aprobado jurídicamente antes de utilizarse en operaciones reales.</p>
-        {esBorrador && <p className="contrato-texto-estado-borrador">BORRADOR — Existen datos pendientes de verificación. No usar como contrato definitivo ni para firma hasta completarlos.</p>}
-      </div>
-      <footer className="contrato-texto-pie">Préstamo Castillo · Gestión de créditos <span>Contrato N.° {numero}</span><span>Página 3 de 3</span></footer>
-    </section>
-  </article>;
+        {pie('Página 1 de 3')}
+      </section>
+      <section className="contrato-hoja">
+        {encabezado('Página 2 de 3')}
+        <div className="contrato-hoja-contenido contrato-hoja-clausulas">{[3, 4, 5, 6, 7].map(clausula)}</div>
+        {pie('Página 2 de 3')}
+      </section>
+      <section className="contrato-hoja">
+        {encabezado('Página 3 de 3')}
+        <div className="contrato-hoja-contenido contrato-hoja-firma">
+          {[8, 9, 10].map(clausula)}
+          <p className="contrato-fecha-firma">En señal de conformidad, las partes suscriben el presente documento en <b>{lugar || '[CIUDAD]'}</b>, el día ______ del mes de __________________ del año ______.</p>
+          <div className="contrato-firmantes">
+            <div className="contrato-firmante"><div className="contrato-huella">Huella</div><div className="contrato-firma-linea"/><strong>EL PRESTATARIO</strong><span>{id.isRuc20 ? representanteEmpresa : id.name}</span><span>{id.isRuc20 ? `DNI ${dniRepresentanteCliente}` : documentoCliente}</span><small>Firma y huella</small>{id.isRuc20 && <small>En representación de {id.name}</small>}</div>
+            <div className="contrato-firmante"><div className="contrato-huella contrato-huella-fantasma"/><div className="contrato-firma-linea"/><strong>LA FINANCIERA</strong><span>{representanteEntidad || '[REPRESENTANTE]'}</span><span>DNI {documentoEntidad || '[DNI]'}</span><small>{cargoEntidad || '[CARGO]'} · Firma</small></div>
+          </div>
+          <p className="contrato-anexo-aviso"><strong>ANEXO A</strong> Cronograma de pagos del préstamo N.° {numero}.</p>
+          <p className="contrato-generado">Documento preparado por el Sistema de Gestión de Créditos. <b>BORRADOR SIN FIRMA</b>: la impresión no acredita aceptación ni entrega efectiva de fondos.</p>
+        </div>
+        {pie('Página 3 de 3')}
+      </section>
+      <section className="contrato-hoja contrato-anexo-hoja">
+        {encabezado('Anexo A')}
+        <div className="contrato-hoja-contenido">
+          <h2>ANEXO A · CRONOGRAMA DE PAGOS</h2>
+          <p>Préstamo N.° {numero} · {id.name} · {documentoCliente}</p>
+          <table className="contrato-tabla"><thead><tr><th>Cuota</th><th>Vencimiento</th><th>Capital</th><th>Interés</th><th>Total</th></tr></thead><tbody>{cuotasOrdenadas.map(row => <tr key={row.id}><td>{row.number}</td><td>{formatearFecha(row.dueDate)}</td><td>{money(row.principal)}</td><td>{money(row.interest)}</td><td>{money(Number(row.principal) + Number(row.interest))}</td></tr>)}</tbody><tfoot><tr><th colSpan={2}>Total programado</th><th>{money(capitalCuotas)}</th><th>{money(intereses)}</th><th>{money(total)}</th></tr></tfoot></table>
+          <p className="contrato-anexo-advertencia">El detalle corresponde al cronograma consultado al generar este borrador. Cualquier modificación contractual o reprogramación debe documentarse y reflejarse en la versión vigente.</p>
+        </div>
+        {pie('Anexo A')}
+      </section>
+    </article>
+  );
 
   return <>
-    <Modal title={`Contrato ${numero}`} modalClassName="contrato-texto-modal" close={onClose}>
-      <div className="contrato-texto-vista">
-        <p className="contrato-texto-ayuda">Para descargar el documento, pulsa «Imprimir / Guardar PDF» y elige «Guardar como PDF» en tu navegador.</p>
-        <div className="contrato-texto-preview">{documento}</div>
-        <div className="contrato-texto-acciones"><button type="button" className="secondary" onClick={onClose}>Volver</button><button type="button" className="primary" onClick={imprimirContrato}>Imprimir / Guardar PDF</button></div>
+    <Modal title={`Contrato de préstamo ${numero}`} modalClassName="contrato-modal" close={onClose}>
+      <div className="contrato-editor">
+        <p className="contrato-resumen">Contrato con compromiso de pago, cláusulas, firmas y cronograma anexo, basado en tu PDF. <b>Se imprime como borrador pendiente de suscripción</b>; no altera el préstamo ni guarda firmas en Supabase.</p>
+        <div className="contrato-formulario">
+          <label>Razón social de la financiera *<input value={entidad} onChange={e => setEntidad(e.target.value)} maxLength={180} placeholder="Nombre legal completo" /></label>
+          <label>RUC de la financiera *<input value={rucEntidad} onChange={e => setRucEntidad(soloDigitos(e.target.value, 11))} inputMode="numeric" maxLength={11} placeholder="11 dígitos" /></label>
+          <label>Domicilio de la financiera *<input value={domicilioEntidad} onChange={e => setDomicilioEntidad(e.target.value)} maxLength={240} /></label>
+          <label>Representante de la financiera *<input value={representanteEntidad} onChange={e => setRepresentanteEntidad(e.target.value)} maxLength={160} /></label>
+          <label>DNI del representante de la financiera *<input value={documentoEntidad} onChange={e => setDocumentoEntidad(soloDigitos(e.target.value, 8))} inputMode="numeric" maxLength={8} /></label>
+          <label>Cargo del representante de la financiera *<input value={cargoEntidad} onChange={e => setCargoEntidad(e.target.value)} maxLength={80} /></label>
+          <label>Domicilio del prestatario *<input value={domicilioPrestatario} onChange={e => setDomicilioPrestatario(e.target.value)} maxLength={250} /></label>
+          <label>Teléfono del prestatario (opcional)<input value={telefonoPrestatario} onChange={e => setTelefonoPrestatario(soloDigitos(e.target.value, 12))} inputMode="tel" /></label>
+          {id.isRuc20 && <>
+            <label>Nombre del representante de la empresa *<input value={representanteCliente} onChange={e => setRepresentanteCliente(e.target.value)} maxLength={160} /></label>
+            <label>DNI del representante de la empresa *<input value={dniRepresentanteCliente} onChange={e => setDniRepresentanteCliente(soloDigitos(e.target.value, 8))} inputMode="numeric" maxLength={8} /></label>
+            <label>Cargo del representante de la empresa *<input value={cargoRepresentanteCliente} onChange={e => setCargoRepresentanteCliente(e.target.value)} maxLength={80} placeholder="Gerente / apoderado" /></label>
+          </>}
+          <label>Lugar de suscripción *<input value={lugar} onChange={e => setLugar(e.target.value)} maxLength={100} /></label>
+        </div>
+        <div className="contrato-vista-previa"><p className="contrato-vista-titulo">Vista previa · 3 páginas de cláusulas y anexo</p>{documento}</div>
+        <label className="contrato-revision"><input type="checkbox" checked={conformidad} onChange={e => setConformidad(e.target.checked)} /> Revisé nombres, representación, TEA, cronograma y datos del préstamo. Comprendo que debe aprobarse jurídicamente y firmarse antes de usarse como contrato definitivo.</label>
+        <div className="contrato-acciones"><button type="button" className="secondary" onClick={onClose}>Cerrar</button><button type="button" className="primary" disabled={!imprimirHabilitado} onClick={() => window.print()}>Imprimir / Guardar PDF</button></div>
+        {!!pendientes.length && <p className="contrato-ayuda">Pendiente para imprimir: {pendientes.join(', ')}.</p>}
       </div>
     </Modal>
     {createPortal(documento, document.body)}
