@@ -1241,7 +1241,7 @@ export function Pagos({
                 {openInstallments.length ? openInstallments.map(row => <option key={row.id} value={row.id}>Cuota {row.number} · vence {dateLabel(row.dueDate)} · saldo {money(row.outstanding)}</option>) : <option value="">No hay cuotas pendientes</option>}
               </select></label>}
               <div className="payments-mode-grid" role="group" aria-label="Método de pago">
-                {([{ id: 'CASH', title: 'Efectivo', icon: '▣' }, { id: 'TRANSFER', title: 'Transferencia', icon: '⇄' }, { id: 'MERCADO_PAGO', title: 'Mercado Pago QR', icon: '◈' }, { id: 'YAPE', title: 'Yape', icon: 'Y' }] as const).map(item => <button type="button" key={item.id} className={`payments-mode ${mode === item.id ? 'selected' : ''}`} onClick={() => setPaymentMode(item.id)}><span>{item.icon}</span>{item.title}</button>)}
+                {([{ id: 'CASH', title: 'Efectivo', icon: '▣' }, { id: 'TRANSFER', title: 'Transferencia', icon: '⇄' }, { id: 'YAPE', title: 'Yape', icon: 'Y' }] as const).map(item => <button type="button" key={item.id} className={`payments-mode ${mode === item.id ? 'selected' : ''}`} onClick={() => setPaymentMode(item.id)}><span>{item.icon}</span>{item.title}</button>)}
               </div>
               <fieldset className="payments-amount-options"><legend>Importe del pago</legend>
                 <label><input type="radio" name="payment-size" checked={!partial} onChange={() => { setPartial(false); if (selectedInstallment) setAmount(Number(selectedInstallment.outstanding).toFixed(2)); }} /> Pago completo <small>{money(mode === 'CASH' ? cashPayoff : balance)}</small></label>
