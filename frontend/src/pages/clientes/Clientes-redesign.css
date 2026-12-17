@@ -1,399 +1,54 @@
-
-/* ============================================
-   FINANCIERA V2
-   REDISEÑO VISUAL - MÓDULO CLIENTES
-   Aplicable a todas las agencias
-   ============================================ */
-
-/* Contenedor principal */
-.client-directory-v2 {
-    width: 100%;
-    max-width: 1450px;
-    margin: 0 auto;
-    color: #12254a;
-}
-
-/* Tarjetas principales */
-.client-directory-v2 .client-search-panel,
-.client-directory-v2 .client-directory-panel {
-    background: #ffffff;
-    border: 1px solid #e5edf7;
-    border-radius: 16px;
-    box-shadow: 0 5px 20px rgba(29, 69, 125, 0.055);
-    transition: box-shadow 0.2s ease;
-}
-
-.client-directory-v2 .client-search-panel {
-    padding: 25px 28px;
-}
-
-.client-directory-v2 .client-directory-panel {
-    padding: 24px 26px 20px;
-}
-
-/* Encabezados */
-.client-directory-v2 .directory-heading {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-width: 0;
-}
-
-.client-directory-v2 .directory-icon {
-    width: 45px;
-    height: 45px;
-    flex: 0 0 45px;
-    display: grid;
-    place-items: center;
-    border-radius: 12px;
-    background: #eaf3ff;
-    color: #0866e7;
-    font-size: 25px;
-}
-
-.client-directory-v2 .directory-heading h3 {
-    margin: 0 0 5px;
-    font-size: 18px;
-    font-weight: 750;
-    letter-spacing: -0.4px;
-    color: #10234b;
-}
-
-.client-directory-v2 .directory-heading p {
-    margin: 0;
-    font-size: 12px;
-    color: #7183a1;
-    line-height: 1.5;
-}
-
-/* Filtros */
-.client-directory-v2 .directory-filter-grid {
-    display: grid;
-    grid-template-columns:
-    minmax(160px, 1.35fr)
-    minmax(150px, 1.1fr)
-    minmax(145px, 1fr)
-    minmax(140px, 1fr)
-    auto;
-    align-items: end;
-    gap: 15px;
-    margin-top: 23px;
-}
-
-.client-directory-v2 .directory-filter-grid label {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-    color: #243b62;
-    font-size: 12px;
-    font-weight: 650;
-}
-
-.client-directory-v2 .directory-filter-grid .search {
-    width: 100%;
-    min-width: 0;
-    height: 43px;
-    min-height: 43px;
-    padding: 0 13px;
-    background: #ffffff;
-    border: 1px solid #d8e3f1;
-    border-radius: 9px;
-    color: #18365c;
-    font-size: 12px;
-    outline: none;
-    box-shadow: none;
-    transition:
-            border-color 0.2s ease,
-            box-shadow 0.2s ease;
-}
-
-.client-directory-v2 .directory-filter-grid .search:focus {
-    border-color: #146bfa;
-    box-shadow: 0 0 0 3px rgba(20, 107, 250, 0.10);
-}
-
-.client-directory-v2 .directory-filter-grid .search::placeholder {
-    color: #97a5b9;
-}
-
-/* Botones de filtros */
-.client-directory-v2 .directory-filter-actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.client-directory-v2 .directory-filter-actions .primary {
-    height: 43px;
-    min-height: 43px;
-    padding: 0 20px;
-    border: 1px solid #0765e9;
-    border-radius: 9px;
-    background: #0869f6;
-    color: #ffffff;
-    font-size: 12px;
-    font-weight: 700;
-    cursor: pointer;
-}
-
-.client-directory-v2 .directory-filter-actions .primary:hover {
-    background: #0057d9;
-}
-
-.client-directory-v2 .directory-filter-actions .link {
-    min-height: 43px;
-    padding: 0 11px;
-    color: #1767d7;
-    font-size: 12px;
-    font-weight: 650;
-}
-
-/* Encabezado del listado */
-.client-directory-v2 .directory-list-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 18px;
-    margin-bottom: 20px;
-}
-
-.client-directory-v2 .directory-list-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-}
-
-.client-directory-v2 .directory-list-actions button {
-    min-height: 40px;
-    padding: 0 15px;
-    border-radius: 9px;
-    font-size: 12px;
-    font-weight: 700;
-}
-
-.client-directory-v2 .directory-list-actions .primary {
-    background: #0869f6;
-    border: 1px solid #0869f6;
-    color: white;
-    box-shadow: 0 3px 9px rgba(8, 105, 246, 0.13);
-}
-
-.client-directory-v2 .directory-list-actions .primary:hover {
-    background: #0057d9;
-}
-
-.client-directory-v2 .directory-list-actions .primary:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-}
-
-/* Tabla */
-.client-directory-v2 .directory-table-scroll {
-    width: 100%;
-    overflow-x: auto;
-    border: 1px solid #e7edf6;
-    border-radius: 11px;
-}
-
-.client-directory-v2 .directory-table {
-    width: 100%;
-    min-width: 870px;
-    border-collapse: separate;
-    border-spacing: 0;
-}
-
-.client-directory-v2 .directory-table thead th {
-    padding: 15px 13px;
-    background: #f2f6fc;
-    color: #667c9a;
-    font-size: 10px;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.45px;
-    text-align: left;
-    white-space: nowrap;
-}
-
-.client-directory-v2 .directory-table tbody td {
-    height: 58px;
-    padding: 12px 13px;
-    background: #ffffff;
-    border-top: 1px solid #ecf1f8;
-    color: #233b60;
-    font-size: 12px;
-    vertical-align: middle;
-}
-
-.client-directory-v2 .directory-table tbody tr:hover td {
-    background: #f7faff;
-}
-
-/* Tipos de cliente */
-.client-directory-v2 .directory-type {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    padding: 6px 11px;
-    background: #eaf3ff;
-    color: #0868d6;
-    border-radius: 20px;
-    font-size: 11px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-
-.client-directory-v2 .directory-type-company {
-    background: #f4edff;
-    color: #8051be;
-}
-
-/* Documento e identificación */
-.client-directory-v2 .directory-document {
-    color: #304769;
-    font-weight: 650;
-    font-variant-numeric: tabular-nums;
-}
-
-.client-directory-v2 .directory-name {
-    color: #142b50;
-    font-weight: 700;
-    min-width: 170px;
-}
-
-/* Cantidad de créditos */
-.client-directory-v2 .directory-credit-count {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    min-width: 29px;
-    height: 27px;
-    padding: 0 7px;
-    border-radius: 7px;
-    background: #eaf3ff;
-    color: #0866e7;
-    font-size: 12px;
-    font-weight: 800;
-}
-
-/* Estados crediticios */
-.client-directory-v2 .directory-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 7px 11px;
-    border-radius: 20px;
-    background: #e9f8f1;
-    color: #168660;
-    font-size: 11px;
-    font-weight: 700;
-    white-space: nowrap;
-}
-
-.client-directory-v2 .directory-status-danger {
-    background: #fff0ee;
-    color: #ba4444;
-}
-
-.client-directory-v2 .directory-status-muted {
-    background: #f0f3f8;
-    color: #77869b;
-}
-
-/* Botón ver detalle */
-.client-directory-v2 .directory-detail-button {
-    min-width: 105px;
-    min-height: 34px;
-    padding: 7px 13px;
-    border: 1px solid #bfd7fc;
-    border-radius: 8px;
-    background: #ffffff;
-    color: #0866d7;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-    transition:
-            background 0.2s ease,
-            border-color 0.2s ease;
-}
-
-.client-directory-v2 .directory-detail-button:hover {
-    background: #eaf3ff;
-    border-color: #7caef5;
-}
-
-/* Contador de registros */
-.client-directory-v2 .directory-count {
-    margin: 18px 2px 0;
-    color: #8091aa;
-    font-size: 11px;
-}
-
-/* Estado sin resultados */
-.client-directory-v2 .directory-empty {
-    display: grid;
-    justify-items: center;
-    gap: 9px;
-    padding: 35px 15px;
-    text-align: center;
-}
-
-.client-directory-v2 .directory-empty b {
-    font-size: 14px;
-    color: #243b60;
-}
-
-.client-directory-v2 .directory-empty p {
-    font-size: 12px;
-    color: #8190a7;
-}
-
-/* Adaptación a pantallas medianas */
-@media (max-width: 1180px) {
-    .client-directory-v2 .directory-filter-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .client-directory-v2 .directory-filter-actions {
-        justify-content: flex-start;
-    }
-}
-
-/* Adaptación a celulares */
-@media (max-width: 680px) {
-    .client-directory-v2 .client-search-panel,
-    .client-directory-v2 .client-directory-panel {
-        padding: 18px 16px;
-        border-radius: 12px;
-    }
-
-    .client-directory-v2 .directory-filter-grid {
-        grid-template-columns: 1fr;
-    }
-
-    .client-directory-v2 .directory-list-head {
-        flex-direction: column;
-        align-items: stretch;
-    }
-
-    .client-directory-v2 .directory-list-actions {
-        justify-content: stretch;
-    }
-
-    .client-directory-v2 .directory-list-actions button {
-        flex: 1 1 auto;
-    }
-
-    .client-directory-v2 .directory-heading h3 {
-        font-size: 16px;
-    }
-
-    .client-directory-v2 .directory-icon {
-        width: 41px;
-        height: 41px;
-        flex-basis: 41px;
-    }
-}
+/* Interfaz de directorio inspirada en la referencia facilitada: limpia y responsive. */
+.client-directory-v2 { max-width: 1450px; }
+.client-directory-v2 .panel { border-radius: 16px; border: 1px solid #e4edf7; box-shadow: 0 9px 26px #123a6509; }
+.client-search-panel { padding: 24px 27px 26px; }
+.directory-heading { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.directory-icon { display: grid; place-items: center; width: 47px; height: 47px; flex: 0 0 47px; border-radius: 13px; background: #eaf3ff; color: #136ad0; font-size: 27px; font-weight: 700; }
+.directory-heading h3 { margin: 0 0 4px; color: #17345a; font-size: 19px; font-weight: 800; line-height: 1.25; }
+.directory-heading p { margin: 0; color: #8293a9; font-size: 12px; line-height: 1.5; }
+.directory-filter-grid { display: grid; grid-template-columns: minmax(180px,1.35fr) minmax(165px,1.1fr) minmax(145px,0.9fr) minmax(135px,0.8fr) auto; gap: 13px; align-items: end; margin-top: 21px; }
+.directory-filter-grid label { display: grid; gap: 7px; min-width: 0; color: #334c71; font-size: 12px; font-weight: 700; }
+.directory-filter-grid .search { width: 100%; min-width: 0; min-height: 43px; padding: 10px 12px; border-radius: 9px; border-color: #dbe5f0; font-size: 12px; }
+.directory-filter-actions { display: flex; align-items: center; gap: 10px; }
+.directory-filter-actions button { min-height: 43px; }
+.directory-filter-actions .link { padding: 8px 4px; }
+.client-directory-panel { padding: 23px 25px 19px; }
+.directory-list-head { align-items: center; gap: 14px; }
+.directory-list-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.directory-list-actions button { min-height: 40px; white-space: nowrap; }
+.directory-table-scroll { border: 1px solid #e5edf6; border-radius: 11px; }
+.directory-table { min-width: 870px; border-collapse: separate; border-spacing: 0; }
+.directory-table th { padding: 15px 12px; color: #75849a; font-weight: 800; letter-spacing: .45px; background: #f5f8fc; font-size: 10px; }
+.directory-table td { padding: 13px 12px; font-size: 12px; border-top: 1px solid #eaf0f7; }
+.directory-table tbody tr:hover td { background: #f8fbff; }
+.directory-type { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; padding: 6px 9px; border-radius: 18px; background: #eaf3fe; color: #2468ac; font-weight: 700; font-size: 11px; }
+.directory-type > span { font-size: 13px; }
+.directory-type-company { color: #8457b9; background: #f4edff; }
+.directory-document { color: #3c506b; font-variant-numeric: tabular-nums; font-weight: 700; }
+.directory-name { color: #203e67; font-weight: 700; min-width: 170px; }
+.directory-credit-count { display: inline-block; min-width: 22px; font-weight: 800; color: #146fd4; text-align: center; }
+.directory-status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; border-radius: 20px; background: #e9f8f2; padding: 6px 11px; color: #1e966a; font-size: 11px; font-weight: 700; }
+.directory-status:before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.directory-status-danger { background: #fff0ee; color: #b94b48; }
+.directory-status-muted { background: #f1f4f8; color: #77869b; }
+.directory-detail-button { min-width: 100px; margin: 0; color: #1a66b0; background: #eff6ff; border-color: transparent; }
+.directory-detail-button:hover { background: #e4f0ff; }
+.directory-count { margin: 17px 2px 2px; font-size: 12px; color: #91a0b3; }
+.directory-empty { display: grid; justify-items: center; gap: 7px; padding: 15px; }
+.directory-empty span { font-size: 28px; color: #a8bed8; }
+.directory-empty b { font-size: 13px; color: #335374; }
+.directory-empty p { margin: 0; font-size: 12px; }
+.directory-notice { margin: 2px 0 14px; color: #875a1a; background: #fff9ec; border: 1px solid #f2e2bd; border-radius: 8px; padding: 11px 13px; font-size: 12px; }
+.directory-hint { color: #506782; font-size: 12px; padding: 10px 0; }
+.directory-lookup-section { margin-top: 16px; }
+.directory-lookup-section .document-lookup { max-width: unset; }
+.directory-lookup-section .document-lookup-form { max-width: 780px; }
+.directory-ruc-details h4 { margin: 15px 0 20px; font-size: 20px; color: #15345a; }
+.directory-ruc-details dl { margin: 0; border: 1px solid #e5edf5; border-radius: 10px; overflow: hidden; }
+.directory-ruc-details dl > div { display: grid; grid-template-columns: minmax(125px, 38%) 1fr; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #e5edf5; font-size: 12px; }
+.directory-ruc-details dl > div:last-child { border: 0; }
+.directory-ruc-details dt { color: #7b8ba1; }
+.directory-ruc-details dd { margin: 0; font-weight: 700; color: #284261; overflow-wrap: anywhere; }
+.directory-ruc-details .field-hint { margin-top: 14px; }
+@media (max-width: 1180px) { .directory-filter-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .directory-filter-actions { justify-content: flex-start; } }
+@media (max-width: 680px) { .client-search-panel,.client-directory-panel { padding: 17px; } .directory-filter-grid { grid-template-columns: 1fr; } .directory-list-head { align-items: flex-start; flex-direction: column; } .directory-list-actions { width: 100%; justify-content: flex-start; } .directory-list-actions button { flex: 1; } .directory-heading h3 { font-size: 16px; } .directory-icon { width: 41px; height: 41px; flex-basis: 41px; } .directory-filter-actions { justify-content: space-between; } }

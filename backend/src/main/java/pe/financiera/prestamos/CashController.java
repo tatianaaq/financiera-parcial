@@ -19,6 +19,7 @@ import java.util.*;
 @RequestMapping("/api/cash")
 class CashController {
  private static final BigDecimal INITIAL_FUND = new BigDecimal("50000.00");
+ private static final BigDecimal ZERO = new BigDecimal("0.00");
 
  private final JdbcTemplate jdbc;
  private final UserRepository users;
@@ -79,6 +80,65 @@ class CashController {
   return Objects.requireNonNull(bal);
  }
 
+ /**
+  * Detecta si la sucursal ya recibió capital o tuvo operaciones monetarias.
+  * Se revisan todas las sesiones, no solo los movimientos de la sesión actual:
+  * así un saldo real de cero nunca provoca una segunda entrega de S/ 50,000.
+  * Los incidentes no cuentan porque no modifican el dinero.
+  */
+ private boolean hasFundHistory(Long agencyId) {
+  Long count = jdbc.queryForObject("""
+    SELECT
+      (SELECT count(*)
+       FROM cash_sessions
+       WHERE agency_id=?
+         AND (coalesce(opening_amount, 0) > 0
+           OR coalesce(expected_amount, 0) > 0
+           OR coalesce(counted_amount, 0) > 0))
+      +
+      (SELECT count(*)
+       FROM cash_movements m
+       JOIN cash_sessions s ON s.id=m.session_id
+       WHERE s.agency_id=?
+         AND m.movement_type IN ('INCOME','EXPENSE','REPLENISHMENT')
+         AND coalesce(m.amount, 0) > 0)
+    """, Long.class, agencyId, agencyId);
+  return count != null && count > 0;
+ }
+
+ /**
+  * Recupera una sesión abierta que quedó creada con S/ 0 antes de inicializar
+  * el fondo de la sucursal. Solo la corrige cuando no existe ningún registro
+  * histórico que demuestre que la sede ya recibió o movió dinero.
+  */
+ private void initializeOpenSessionIfNeeded(Long agencyId) {
+  List<Map<String,Object>> active = jdbc.queryForList("""
+    SELECT id, coalesce(opening_amount, 0) AS "openingAmount"
+    FROM cash_sessions
+    WHERE agency_id=? AND status='OPEN'
+    ORDER BY id DESC
+    LIMIT 1
+    FOR UPDATE
+    """, agencyId);
+
+  if (active.isEmpty()) return;
+
+  Map<String,Object> session = active.get(0);
+  Long sessionId = ((Number) session.get("id")).longValue();
+  BigDecimal opening = (BigDecimal) session.get("openingAmount");
+
+  if (opening != null
+      && opening.compareTo(ZERO) == 0
+      && !hasFundHistory(agencyId)) {
+   jdbc.update("""
+     UPDATE cash_sessions
+     SET opening_amount=?
+     WHERE id=? AND agency_id=? AND status='OPEN'
+       AND coalesce(opening_amount, 0)=0
+     """, INITIAL_FUND, sessionId, agencyId);
+  }
+ }
+
  private BigDecimal carriedBalance(Long agencyId) {
   List<BigDecimal> values = jdbc.queryForList("""
     SELECT coalesce(expected_amount, counted_amount, opening_amount)
@@ -87,7 +147,19 @@ class CashController {
     ORDER BY closed_at DESC, id DESC
     LIMIT 1
     """, BigDecimal.class, agencyId);
-  return values.isEmpty() ? INITIAL_FUND : values.get(0);
+
+  // Si nunca hubo movimientos financieros y el último saldo guardado es cero,
+  // se considera una sesión antigua creada antes de inicializar el fondo.
+  // En ese único caso se asigna el capital inicial pendiente de S/ 50,000.
+  // Si existen movimientos reales, incluso si dejaron el saldo en cero,
+  // se conserva el saldo calculado y NO se vuelve a entregar capital.
+  if (values.isEmpty()) return INITIAL_FUND;
+
+  BigDecimal lastBalance = values.get(0) == null ? ZERO : values.get(0);
+  if (lastBalance.compareTo(ZERO) == 0 && !hasFundHistory(agencyId)) {
+   return INITIAL_FUND;
+  }
+  return lastBalance;
  }
 
  private Map<String,Object> sessionView(Long agencyId, Map<String,Object> out, Map<String,Object> session, boolean open) {
@@ -154,9 +226,14 @@ class CashController {
  }
 
  @GetMapping
- @Transactional(readOnly=true)
+ @Transactional
  Map<String,Object> get(Authentication auth) {
-  return state(user(auth).agency.id);
+  AppUser u = user(auth);
+  // La fila de la sucursal serializa esta inicialización para que dos consultas
+  // simultáneas no puedan cargar el capital inicial más de una vez.
+  lockAgency(u);
+  initializeOpenSessionIfNeeded(u.agency.id);
+  return state(u.agency.id);
  }
 
  @GetMapping("/history")
@@ -197,7 +274,9 @@ class CashController {
    throw new IllegalArgumentException("Esta sucursal ya tiene una caja abierta.");
   }
 
-  // Primera sesión: S/ 50,000. Sesiones posteriores: saldo calculado en el último cierre.
+  // Primera sesión: S/ 50,000. Sesiones posteriores: saldo del último cierre.
+  // Si solo existen cierres antiguos en cero y no hay movimientos financieros,
+  // se recupera el fondo inicial que nunca llegó a inicializarse.
   BigDecimal openingAmount = carriedBalance(u.agency.id).setScale(2);
   jdbc.update(
     "INSERT INTO cash_sessions(agency_id, opened_by_id, opened_at, opening_amount, status) VALUES (?,?,now(),?,'OPEN')",

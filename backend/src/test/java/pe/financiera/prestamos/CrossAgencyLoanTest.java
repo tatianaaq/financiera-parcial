@@ -9,6 +9,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.ResponseEntity;
 
 import java.util.Map;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -66,4 +67,26 @@ class CrossAgencyLoanTest {
         ResponseEntity<Map> third=send("chimbote", "/api/loans", "1");
         assertTrue(third.getStatusCode().is4xxClientError(),"No debe superar el límite nacional de 10,000");
     }
+    @Test void advisorSeesOtherAgencyLoansOnlyAfterExplicitSearch() {
+        ResponseEntity<Map> created = send("piura", "/api/loans", "6000");
+        assertEquals(200, created.getStatusCode().value(), created.toString());
+
+        TestRestTemplate chimbote = rest.withBasicAuth("asesor.chimbote", "TestPass123!");
+        ResponseEntity<List> defaultPortfolio = chimbote.getForEntity(
+                "http://localhost:" + port + "/api/loans", List.class);
+        assertEquals(200, defaultPortfolio.getStatusCode().value());
+        assertTrue(defaultPortfolio.getBody().isEmpty(),
+                "Sin búsqueda, el asesor no debe ver préstamos de otra sede.");
+
+        ResponseEntity<List> searched = chimbote.getForEntity(
+                "http://localhost:" + port + "/api/loans?document=" + clients.findById(clientId).orElseThrow().dni,
+                List.class);
+        assertEquals(200, searched.getStatusCode().value());
+        assertNotNull(searched.getBody());
+        assertEquals(1, searched.getBody().size(),
+                "La búsqueda explícita debe encontrar el préstamo de otra sede.");
+        Map<?, ?> found = (Map<?, ?>) searched.getBody().getFirst();
+        assertEquals("Piura", found.get("agency"));
+    }
+
 }

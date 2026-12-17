@@ -24,12 +24,25 @@ type Checkout = {
   status: string;
   checkoutUrl: string;
 };
+type CheckoutStatus = {
+  orderId: number;
+  status: string;
+  paid: boolean;
+  amount: number;
+  message: string;
+};
 
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
 const RECEIPT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'No se pudo completar la operación.';
+}
+
+function isLoanPayableStatus(status: string) {
+  return !['JUDICIAL', 'FINALIZADO', 'PAGADO', 'PAGADA', 'CANCELADO', 'CERRADO'].includes(
+    String(status || '').toUpperCase()
+  );
 }
 
 function dateLabel(value?: string | null) {
@@ -43,6 +56,22 @@ function modeLabel(value: string) {
   if (value === 'TRANSFER' || value === 'TRANSFERENCIA') return 'Transferencia';
   if (value === 'MERCADO_PAGO') return 'Mercado Pago';
   return value || '—';
+}
+
+function checkoutStatusLabel(status?: string) {
+  switch ((status || '').toUpperCase()) {
+    case 'PAID': return 'Pago confirmado';
+    case 'PROCESSING': return 'Pago en procesamiento';
+    case 'FAILED': return 'Pago rechazado';
+    case 'CANCELED': return 'Orden cancelada';
+    case 'EXPIRED': return 'QR vencido';
+    case 'CREATING': return 'Preparando el cobro';
+    default: return 'Esperando confirmación';
+  }
+}
+
+function checkoutStatusIsTerminal(status?: string) {
+  return ['FAILED', 'CANCELED', 'EXPIRED'].includes((status || '').toUpperCase());
 }
 
 function installmentAlertLabel(loan: Loan) {
@@ -62,15 +91,30 @@ function installmentAlertClass(loan: Loan) {
   return 'normal';
 }
 
-export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?: boolean) => void }) {
-  const [loans, setLoans] = useState<Loan[]>([]);
-  const [selectedLoanId, setSelectedLoanId] = useState('');
+type PagosProps = {
+  me: Me;
+  notify: (message: string, error?: boolean) => void;
+  initialLoan?: Loan;
+  initialInstallmentId?: number;
+  onBack?: () => void;
+};
+
+export function Pagos({
+  me,
+  notify,
+  initialLoan,
+  initialInstallmentId,
+  onBack
+}: PagosProps) {
+  const embedded = Boolean(initialLoan && initialInstallmentId != null && onBack);
+  const [loans, setLoans] = useState<Loan[]>(initialLoan ? [initialLoan] : []);
+  const [selectedLoanId, setSelectedLoanId] = useState(initialLoan ? String(initialLoan.id) : '');
   const [nameFilter, setNameFilter] = useState('');
   const [documentFilter, setDocumentFilter] = useState('');
   const [documentTypeFilter, setDocumentTypeFilter] = useState('TODOS');
   const [installments, setInstallments] = useState<Installment[]>([]);
   const [history, setHistory] = useState<PaymentHistory[]>([]);
-  const [installmentId, setInstallmentId] = useState('');
+  const [installmentId, setInstallmentId] = useState(initialInstallmentId != null ? String(initialInstallmentId) : '');
   const [mode, setMode] = useState<PaymentMode>('CASH');
   const [partial, setPartial] = useState(false);
   const [amount, setAmount] = useState('');
@@ -79,6 +123,8 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   const [referenceCode, setReferenceCode] = useState('');
   const [receipt, setReceipt] = useState<File | null>(null);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
+  const [checkoutStatus, setCheckoutStatus] = useState<CheckoutStatus | null>(null);
+  const [checkoutError, setCheckoutError] = useState('');
   const [receiptInfo, setReceiptInfo] = useState<{ payment: PaymentHistory; loan: Loan } | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(true);
@@ -90,7 +136,7 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   const visibleLoans = useMemo(() => {
     const candidates = hasLoanSearch
       ? loans
-      : loans.filter(loan => loan.status === 'ACTIVO' && (loan.hasCurrentMonthInstallments || loan.hasOverdueInstallments));
+      : loans.filter(loan => isLoanPayableStatus(loan.status) && (loan.hasCurrentMonthInstallments || loan.hasOverdueInstallments));
     const name = nameFilter.trim().toLocaleLowerCase('es-PE');
     const document = documentFilter.replace(/\D/g, '');
     return candidates.filter(loan => {
@@ -107,9 +153,14 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
     api<Loan[]>('/loans')
       .then(data => {
         if (!current) return;
-        const initialLoans = data.filter(loan => loan.status === 'ACTIVO' && (loan.hasCurrentMonthInstallments || loan.hasOverdueInstallments));
+        const initialLoans = data.filter(loan => isLoanPayableStatus(loan.status) && (loan.hasCurrentMonthInstallments || loan.hasOverdueInstallments));
         setLoans(data);
-        if (!initialLoans.length) {
+        if (embedded && initialLoan) {
+          // En el flujo integrado no se vuelve a elegir el préstamo:
+          // se conserva el que se abrió desde el cronograma.
+          setSelectedLoanId(String(initialLoan.id));
+          setDetailLoading(true);
+        } else if (!initialLoans.length) {
           setInstallments([]);
           setHistory([]);
           setInstallmentId('');
@@ -117,17 +168,18 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
           setDetailLoading(false);
         } else {
           setDetailLoading(true);
+          setSelectedLoanId(previous => initialLoans.some(loan => String(loan.id) === previous)
+            ? previous : String(initialLoans[0].id));
         }
-        setSelectedLoanId(previous => initialLoans.some(loan => String(loan.id) === previous)
-          ? previous : initialLoans.length ? String(initialLoans[0].id) : '');
         setLoadError('');
       })
       .catch(error => { if (current) setLoadError(errorMessage(error)); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [refreshKey]);
+  }, [refreshKey, embedded, initialLoan?.id]);
 
   useEffect(() => {
+    if (embedded) return;
     if (visibleLoans.some(loan => String(loan.id) === selectedLoanId)) return;
     if (!visibleLoans.length) {
       if (selectedLoanId) {
@@ -148,7 +200,46 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
     setInstallmentId('');
     setAmount('');
     setCheckout(null);
-  }, [visibleLoans, selectedLoanId]);
+  }, [visibleLoans, selectedLoanId, embedded]);
+
+  useEffect(() => {
+    if (!checkout?.orderId || checkoutStatus?.paid || checkoutStatusIsTerminal(checkoutStatus?.status)) return;
+
+    let active = true;
+    let timeoutId: number | undefined;
+
+    const checkOrderStatus = async () => {
+      try {
+        const result = await api<CheckoutStatus>(`/mercadopago/orders/${checkout.orderId}/status`);
+        if (!active) return;
+        setCheckoutStatus(result);
+        setCheckoutError('');
+
+        if (result.paid || result.status === 'PAID') {
+          notify('Pago confirmado por Mercado Pago. La cuota fue actualizada.', false);
+          setLoading(true);
+          setDetailLoading(true);
+          setRefreshKey(key => key + 1);
+          return;
+        }
+
+        if (checkoutStatusIsTerminal(result.status)) {
+          setCheckoutError(result.message || 'La orden terminó sin confirmación de pago.');
+          return;
+        }
+      } catch (error) {
+        if (active) setCheckoutError(`${errorMessage(error)} Se volverá a consultar automáticamente.`);
+      }
+
+      if (active) timeoutId = window.setTimeout(checkOrderStatus, 3000);
+    };
+
+    void checkOrderStatus();
+    return () => {
+      active = false;
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    };
+  }, [checkout?.orderId, checkoutStatus?.paid, checkoutStatus?.status, notify]);
 
   useEffect(() => {
     if (!receiptInfo) return;
@@ -171,30 +262,66 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
       if (!current) return;
       setInstallments(schedule);
       setHistory(payments);
-      const nextInstallmentId = String(schedule.find(row => Number(row.outstanding) > 0)?.id ?? '');
+      const selectedFromSchedule = embedded && initialInstallmentId != null
+        ? schedule.find(row => String(row.id) === String(initialInstallmentId))
+        : undefined;
+      const firstPending = [...schedule]
+        .filter(row => Number(row.outstanding) > 0)
+        .sort((a, b) => a.number - b.number)[0];
+      const requestedInstallment = embedded ? selectedFromSchedule : firstPending;
+      const nextInstallment = requestedInstallment && firstPending
+        && requestedInstallment.number > firstPending.number
+          ? firstPending
+          : requestedInstallment;
+      const nextInstallmentId = String(nextInstallment?.id ?? '');
+      const priorityMessage = embedded && requestedInstallment && nextInstallment !== requestedInstallment
+        ? `Prioridad de pago: primero debes cancelar completamente la cuota ${firstPending.number}.`
+        : '';
       setInstallmentId(nextInstallmentId);
-      const nextInstallment = schedule.find(row => String(row.id) === nextInstallmentId);
-      setAmount(nextInstallment ? Number(nextInstallment.outstanding).toFixed(2) : '');
-      setLoadError('');
+      setAmount(nextInstallment && Number(nextInstallment.outstanding) > 0
+        ? Number(nextInstallment.outstanding).toFixed(2)
+        : '');
+      setPartial(false);
+      setLoadError(priorityMessage || (embedded && !selectedFromSchedule
+        ? 'No se encontró la cuota seleccionada en el cronograma actualizado.'
+        : ''));
     }).catch(error => { if (current) setLoadError(errorMessage(error)); })
       .finally(() => { if (current) setDetailLoading(false); });
     return () => { current = false; };
-  }, [selectedLoanId, refreshKey]);
+  }, [selectedLoanId, refreshKey, embedded, initialInstallmentId]);
 
-  const selectedLoan = loans.find(loan => String(loan.id) === selectedLoanId);
+  const selectedLoan = loans.find(loan => String(loan.id) === selectedLoanId) ?? initialLoan;
   const openInstallments = useMemo(() => installments.filter(row => Number(row.outstanding) > 0), [installments]);
   const selectedInstallment = installments.find(row => String(row.id) === installmentId);
+  const firstPendingInstallment = useMemo(
+    () => [...installments]
+      .filter(row => Number(row.outstanding) > 0)
+      .sort((a, b) => a.number - b.number)[0],
+    [installments]
+  );
   const balance = Number(selectedInstallment?.outstanding ?? 0);
   const parsedAmount = Number(amount);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 && Math.abs(parsedAmount * 100 - Math.round(parsedAmount * 100)) < 0.000001 && parsedAmount <= balance + 0.000001;
   const validPayerEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payerEmail.trim());
 
   function chooseInstallment(value: string) {
+    const requested = installments.find(row => String(row.id) === value);
+    if (requested && firstPendingInstallment && requested.number > firstPendingInstallment.number) {
+      notify(`Prioridad de pago: primero debes cancelar completamente la cuota ${firstPendingInstallment.number}.`, true);
+      setInstallmentId(String(firstPendingInstallment.id));
+      setAmount(Number(firstPendingInstallment.outstanding).toFixed(2));
+      setPartial(false);
+      setCheckout(null);
+      setCheckoutStatus(null);
+      setCheckoutError('');
+      return;
+    }
     setInstallmentId(value);
-    const nextInstallment = installments.find(row => String(row.id) === value);
-    setAmount(nextInstallment ? Number(nextInstallment.outstanding).toFixed(2) : '');
+    setAmount(requested ? Number(requested.outstanding).toFixed(2) : '');
     setPartial(false);
     setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
   }
 
   function chooseLoan(loan: Loan) {
@@ -204,6 +331,8 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
     setInstallmentId('');
     setAmount('');
     setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
     setSelectedLoanId(String(loan.id));
   }
 
@@ -216,6 +345,8 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   function setPaymentMode(value: PaymentMode) {
     setMode(value);
     setCheckout(null);
+    setCheckoutStatus(null);
+    setCheckoutError('');
     setReference('');
     setReferenceCode('');
     setReceipt(null);
@@ -230,6 +361,11 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   async function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedInstallment || !validAmount || busy) return;
+    if (firstPendingInstallment && selectedInstallment.number > firstPendingInstallment.number) {
+      notify(`Prioridad de pago: primero debes cancelar completamente la cuota ${firstPendingInstallment.number}.`, true);
+      chooseInstallment(String(firstPendingInstallment.id));
+      return;
+    }
     const value = Number(parsedAmount.toFixed(2));
     if (mode === 'TRANSFER') {
       if (!referenceCode.trim()) { notify('Ingresa el código de operación.', true); return; }
@@ -246,6 +382,8 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
         const url = new URL(result.checkoutUrl);
         if (url.protocol !== 'https:') throw new Error('Mercado Pago devolvió una dirección de pago no segura.');
         setCheckout(result);
+        setCheckoutStatus({ orderId: result.orderId, status: result.status || 'PENDING', paid: false, amount: result.amount, message: 'Esperando confirmación de Mercado Pago.' });
+        setCheckoutError('');
         return;
       }
       if (mode === 'CASH') {
@@ -276,17 +414,27 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
   if (me.role !== 'ADVISOR') return <div className="payments-page"><section className="payments-panel">La gestión de pagos está disponible para asesores.</section></div>;
 
   return (
-    <main className="payments-page">
+    <main className={`payments-page${embedded ? ' payments-page-embedded' : ''}`}>
       <section className="payments-heading">
-        <div><span className="payments-eyebrow">COBRANZAS · {me.agency}</span><h3>Pagos de préstamos</h3><p>Registra abonos y consulta los movimientos aplicados a cada cuota.</p></div>
-        <button type="button" className="payments-button secondary" disabled={loading || detailLoading} onClick={() => void refreshData()}>↻ Actualizar</button>
+        <div>
+          <span className="payments-eyebrow">{embedded ? `PRÉSTAMOS · COBRANZAS · ${me.agency}` : `COBRANZAS · ${me.agency}`}</span>
+          <h3>{embedded ? 'Registrar pago' : 'Pagos de préstamos'}</h3>
+          <p>{embedded && selectedLoan
+            ? `PR-${String(selectedLoan.id).padStart(6, '0')} · ${selectedLoan.client} · ${selectedInstallment ? `Cuota ${selectedInstallment.number} · vence ${dateLabel(selectedInstallment.dueDate)} · saldo ${money(selectedInstallment.outstanding)}` : 'Cuota seleccionada'}`
+            : 'Registra abonos y consulta los movimientos aplicados a cada cuota.'}</p>
+        </div>
+        <div className="payments-heading-actions">
+          {embedded && onBack
+            ? <button type="button" className="payments-button secondary" onClick={onBack}>← Volver al cronograma</button>
+            : <button type="button" className="payments-button secondary" disabled={loading || detailLoading} onClick={() => void refreshData()}>↻ Actualizar</button>}
+        </div>
       </section>
 
       {loadError && <div className="payments-error" role="alert">{loadError}</div>}
-      {loading ? <section className="payments-panel">Cargando préstamos…</section> : loans.length === 0 && !hasLoanSearch ? (
+      {(loading && !embedded) ? <section className="payments-panel">Cargando préstamos…</section> : loans.length === 0 && !hasLoanSearch && !embedded ? (
         <section className="payments-empty"><span>▤</span><h4>No hay préstamos activos</h4><p>Cuando haya préstamos vigentes en tu sede, podrás registrar aquí sus pagos.</p></section>
       ) : <>
-        <section className="payments-panel payments-loans-panel">
+        {!embedded && <section className="payments-panel payments-loans-panel">
           <div className="payments-section-title"><div><span className="payments-step">00</span><h4>Préstamos registrados</h4></div><small>{me.agency}</small></div>
           <div className="payments-loan-filters">
             <label className="payments-field"><span>Nombre o razón social</span><input value={nameFilter} onChange={event => setNameFilter(event.target.value)} placeholder="Buscar cliente o empresa" /></label>
@@ -297,26 +445,38 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
           <div className="payments-alert-legend" aria-label="Leyenda de alertas de cuotas"><span className="overdue">Moroso</span><span className="today">Vence hoy</span><span className="week">Vence esta semana</span><span className="paid">Pagada</span></div>
           <div className="payments-table-wrap"><table className="payments-table payments-loans-table"><thead><tr><th>N.° préstamo</th><th>Cliente</th><th>Documento</th><th>Capital original</th><th>Capital pendiente</th><th>Cuotas</th><th>Estado</th><th>Alerta de cuotas</th><th>Acción</th></tr></thead>
             <tbody>{visibleLoans.length ? visibleLoans.map(loan => <tr key={loan.id} className={`payments-loan-row ${installmentAlertClass(loan)} ${String(loan.id) === selectedLoanId ? 'selected' : ''}`}>
-              <td>PR-{String(loan.id).padStart(6, '0')}</td><td>{loan.client}</td><td>{loan.documentType || 'DNI'} · {loan.borrowerDocument || loan.dni}</td><td>{money(loan.principal)}</td><td>{money(loan.outstandingPrincipal)}</td><td>{loan.installments}</td><td>{loan.status}</td><td><span className={`payments-alert-pill ${installmentAlertClass(loan)}`}>{installmentAlertLabel(loan)}</span></td><td><button type="button" className="payments-button secondary" onClick={() => chooseLoan(loan)}>{loan.status === 'ACTIVO' ? 'Pagar' : 'Ver'}</button></td>
+              <td>PR-{String(loan.id).padStart(6, '0')}</td><td>{loan.client}</td><td>{loan.documentType || 'DNI'} · {loan.borrowerDocument || loan.dni}</td><td>{money(loan.principal)}</td><td>{money(loan.outstandingPrincipal)}</td><td>{loan.installments}</td><td>{loan.status}</td><td><span className={`payments-alert-pill ${installmentAlertClass(loan)}`}>{installmentAlertLabel(loan)}</span></td><td><button type="button" className="payments-button secondary" onClick={() => chooseLoan(loan)}>{isLoanPayableStatus(loan.status) ? 'Pagar' : 'Ver'}</button></td>
             </tr>) : <tr><td colSpan={9} className="payments-table-empty">No hay préstamos que coincidan con los filtros.</td></tr>}</tbody>
           </table></div>
-        </section>
+        </section>}
         <section className="payments-overview">
-          <label className="payments-loan-picker"><span>Préstamo</span><select value={selectedLoanId} onChange={event => { setDetailLoading(true); setInstallments([]); setHistory([]); setInstallmentId(''); setAmount(''); setSelectedLoanId(event.target.value); setCheckout(null); }}>
-            {visibleLoans.map(loan => <option key={loan.id} value={loan.id}>N.° {String(loan.id).padStart(6, '0')} · {loan.client}</option>)}
-          </select></label>
+          {embedded ? (
+            <article className="payments-loan-summary">
+              <span>Préstamo seleccionado</span>
+              <strong>PR-{String(selectedLoan?.id ?? initialLoan?.id ?? '').padStart(6, '0')}</strong>
+              <small>{selectedLoan?.client ?? initialLoan?.client ?? 'Cargando cliente…'}</small>
+              <small>{selectedLoan?.documentType || initialLoan?.documentType || 'DNI'} · {selectedLoan?.borrowerDocument || selectedLoan?.dni || initialLoan?.borrowerDocument || initialLoan?.dni || '—'}</small>
+            </article>
+          ) : (
+            <label className="payments-loan-picker"><span>Préstamo</span><select value={selectedLoanId} onChange={event => { setDetailLoading(true); setInstallments([]); setHistory([]); setInstallmentId(''); setAmount(''); setSelectedLoanId(event.target.value); setCheckout(null); }}>
+              {visibleLoans.map(loan => <option key={loan.id} value={loan.id}>N.° {String(loan.id).padStart(6, '0')} · {loan.client}</option>)}
+            </select></label>
+          )}
           <article><span>Capital pendiente</span><strong>{money(selectedLoan?.outstandingPrincipal)}</strong><small>Saldo de capital del préstamo</small></article>
           <article><span>Saldo total del préstamo</span><strong>{money(selectedLoan?.totalOutstanding)}</strong><small>Capital, intereses y cargos pendientes</small></article>
         </section>
 
-        <div className="payments-layout">
+        <div className={`payments-layout${embedded ? ' payments-layout-embedded' : ''}`}>
           <section className="payments-panel payments-form-panel">
-            <div className="payments-section-title"><div><span className="payments-step">01</span><h4>Registrar un pago</h4></div><small>{detailLoading ? 'Actualizando cuotas…' : `${openInstallments.length} cuotas pendientes`}</small></div>
-            {selectedLoan && selectedLoan.status !== 'ACTIVO' && <div className="payments-hint">Este préstamo está {selectedLoan.status.toLowerCase()}; solo puedes consultar el cronograma y el historial.</div>}
+            <div className="payments-section-title"><div><span className="payments-step">01</span><h4>Registrar un pago</h4></div><small>{detailLoading ? 'Cargando datos…' : embedded ? `Cuota ${selectedInstallment?.number ?? 'seleccionada'}` : `${openInstallments.length} cuotas pendientes`}</small></div>
+            {selectedLoan && !isLoanPayableStatus(selectedLoan.status) && <div className="payments-hint">Este préstamo está {selectedLoan.status.toLowerCase()}; solo puedes consultar el cronograma y el historial.</div>}
+            {firstPendingInstallment && selectedInstallment && selectedInstallment.number !== firstPendingInstallment.number && <div className="payments-error" role="alert">Prioridad de pago: primero debes cancelar completamente la cuota {firstPendingInstallment.number}.</div>}
+            {embedded && !detailLoading && !selectedInstallment && <div className="payments-error" role="alert">No se pudo identificar la cuota seleccionada. Vuelve al cronograma y selecciona una cuota pendiente.</div>}
+            {embedded && selectedInstallment && balance <= 0 && <div className="payments-hint">Esta cuota ya no tiene saldo pendiente y no admite nuevos pagos.</div>}
             <form onSubmit={event => void submitPayment(event)}>
-              <label className="payments-field"><span>Cuota</span><select value={installmentId} onChange={event => chooseInstallment(event.target.value)} required disabled={detailLoading || !openInstallments.length}>
+              {!embedded && <label className="payments-field"><span>Cuota</span><select value={installmentId} onChange={event => chooseInstallment(event.target.value)} required disabled={detailLoading || !openInstallments.length}>
                 {openInstallments.length ? openInstallments.map(row => <option key={row.id} value={row.id}>Cuota {row.number} · vence {dateLabel(row.dueDate)} · saldo {money(row.outstanding)}</option>) : <option value="">No hay cuotas pendientes</option>}
-              </select></label>
+              </select></label>}
               <div className="payments-mode-grid" role="group" aria-label="Método de pago">
                 {([{ id: 'CASH', title: 'Efectivo', icon: '▣' }, { id: 'TRANSFER', title: 'Transferencia', icon: '⇄' }, { id: 'MERCADO_PAGO', title: 'Mercado Pago', icon: '◈' }] as const).map(item => <button type="button" key={item.id} className={`payments-mode ${mode === item.id ? 'selected' : ''}`} onClick={() => setPaymentMode(item.id)}><span>{item.icon}</span>{item.title}</button>)}
               </div>
@@ -336,21 +496,37 @@ export function Pagos({ me, notify }: { me: Me; notify: (message: string, error?
                 <label className="payments-upload"><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={event => setReceipt(event.target.files?.[0] ?? null)} required /><span className="payments-upload-icon">↑</span><strong>{receipt ? receipt.name : 'Adjuntar comprobante'}</strong><small>{receipt ? `${(receipt.size / 1024 / 1024).toFixed(2)} MB · ${receipt.type}` : 'JPG, PNG, WEBP o PDF · máximo 5 MB'}</small></label>
               </>}
               {mode === 'MERCADO_PAGO' && <div className="payments-hint">Se generará un enlace seguro de Mercado Pago. El pago se reflejará en el historial cuando el proveedor confirme la operación.</div>}
-              <button className="payments-button primary" type="submit" disabled={busy || detailLoading || selectedLoan?.status !== 'ACTIVO' || !selectedInstallment || !validAmount || (mode === 'MERCADO_PAGO' && !validPayerEmail) || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
+              <button className="payments-button primary" type="submit" disabled={busy || detailLoading || !selectedLoan || !isLoanPayableStatus(selectedLoan.status) || !selectedInstallment || !validAmount || (mode === 'MERCADO_PAGO' && !validPayerEmail) || (mode === 'TRANSFER' && (!referenceCode.trim() || !receipt))}>
                 {busy ? 'Procesando…' : mode === 'CASH' ? 'Registrar pago en efectivo' : mode === 'TRANSFER' ? 'Registrar transferencia' : 'Generar QR de pago'}
               </button>
             </form>
-            {checkout && <div className="payments-checkout"><div><strong>Escanea para pagar</strong><p>Cuota {selectedInstallment?.number} · {money(checkout.amount)}</p></div><QRCodeSVG value={checkout.checkoutUrl} size={176} level="M" includeMargin /><a href={checkout.checkoutUrl} target="_blank" rel="noreferrer">Abrir Mercado Pago en otra pestaña ↗</a><small>La cuota se actualizará al confirmarse el pago. Usa “Actualizar” para consultar el estado.</small></div>}
+            {checkout && <div className={`payments-checkout${checkoutStatus?.paid ? ' is-paid' : checkoutStatusIsTerminal(checkoutStatus?.status) ? ' is-failed' : ''}`}>
+              {checkoutStatus?.paid ? <>
+                <span className="payments-checkout-icon" aria-hidden="true">✓</span>
+                <strong>¡Pago exitoso!</strong>
+                <p>{money(checkoutStatus.amount)} · Cuota {selectedInstallment?.number ?? checkout.installmentId}</p>
+                <small>Mercado Pago confirmó la operación y el sistema actualizó el cronograma. Puedes revisar el movimiento en el historial.</small>
+              </> : <>
+                <div><strong>{checkoutStatusLabel(checkoutStatus?.status)}</strong><p>Cuota {selectedInstallment?.number ?? checkout.installmentId} · {money(checkout.amount)}</p></div>
+                {!checkoutStatusIsTerminal(checkoutStatus?.status) && <>
+                  <QRCodeSVG value={checkout.checkoutUrl} size={176} level="M" includeMargin />
+                  <a href={checkout.checkoutUrl} target="_blank" rel="noreferrer">Abrir Mercado Pago en otra pestaña ↗</a>
+                  <small>Estamos consultando a Mercado Pago cada 3 segundos. El pago solo se marcará como exitoso cuando el proveedor lo confirme.</small>
+                </>}
+                {checkoutStatusIsTerminal(checkoutStatus?.status) && <small>{checkoutStatus?.message}</small>}
+                {checkoutError && <div className="payments-error" role="status">{checkoutError}</div>}
+              </>}
+            </div>}
           </section>
 
-          <section className="payments-panel payments-installments-panel">
+          {!embedded && <section className="payments-panel payments-installments-panel">
             <div className="payments-section-title"><div><span className="payments-step">02</span><h4>Estado de cuotas</h4></div></div>
             {detailLoading ? <p className="payments-muted">Cargando cronograma…</p> : <div className="payments-installments">
               {installments.map(row => <button type="button" key={row.id} className={`payments-installment ${String(row.id) === installmentId ? 'active' : ''} ${Number(row.outstanding) <= 0 ? 'paid' : ''}`} disabled={Number(row.outstanding) <= 0} onClick={() => chooseInstallment(String(row.id))}>
                 <span className="payments-installment-number">{Number(row.outstanding) <= 0 ? '✓' : String(row.number).padStart(2, '0')}</span><span className="payments-installment-info"><strong>Cuota {row.number}</strong><small>Vence {dateLabel(row.dueDate)}</small></span><span className="payments-installment-balance"><strong>{money(row.outstanding)}</strong><small>{Number(row.outstanding) <= 0 ? 'Pagada' : row.status}</small></span>
               </button>)}
             </div>}
-          </section>
+          </section>}
         </div>
 
         <section className="payments-panel payments-history-panel">

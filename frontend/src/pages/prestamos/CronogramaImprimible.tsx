@@ -24,7 +24,7 @@ export function CronogramaImprimible({ loan, rows }: { loan: Loan; rows: Install
     <section className="cronograma-impresion" aria-label="Cronograma de préstamo listo para imprimir">
       <header className="cronograma-impresion-encabezado">
         <div>
-          <p className="cronograma-impresion-marca">PRÉSTAMO CASTILLO · GESTIÓN DE CRÉDITOS</p>
+          <p className="cronograma-impresion-marca">FINANCIERA · GESTIÓN DE CRÉDITOS</p>
           <h1>Cronograma de pagos</h1>
           <p className="cronograma-impresion-subtitulo">Préstamo PR-{String(loan.id).padStart(6, '0')} · Estado: {loan.status}</p>
         </div>

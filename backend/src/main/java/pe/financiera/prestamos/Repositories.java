@@ -31,6 +31,21 @@ interface ClientRepository extends JpaRepository<Client,Long>{
 interface LoanRepository extends JpaRepository<Loan,Long>{
  @EntityGraph(attributePaths={"client","agency","createdBy","company"}) List<Loan> findAllByOrderByIdDesc();
  @EntityGraph(attributePaths={"client","agency","createdBy","company"}) List<Loan> findByAgency_IdOrderByIdDesc(Long agencyId);
+ @EntityGraph(attributePaths={"client","agency","createdBy","company"})
+ @Query("""
+   select l from Loan l
+   left join l.company c
+   where (:name = '' or
+          lower(coalesce(l.borrowerName,'')) like lower(concat('%',:name,'%')) or
+          lower(concat(concat(l.client.names,' '),l.client.surnames)) like lower(concat('%',:name,'%')) or
+          lower(coalesce(c.legalName,'')) like lower(concat('%',:name,'%')))
+     and (:document = '' or
+          lower(coalesce(l.borrowerDocument,'')) like lower(concat('%',:document,'%')) or
+          lower(l.client.dni) like lower(concat('%',:document,'%')) or
+          lower(coalesce(l.responsibleDni,'')) like lower(concat('%',:document,'%')))
+   order by l.id desc
+   """)
+ List<Loan> searchAcrossAgencies(@Param("name") String name,@Param("document") String document);
  @Query("select coalesce(sum(l.outstandingPrincipal),0) from Loan l where l.client.id=:id and l.status='ACTIVO'") java.math.BigDecimal pendingCapital(@Param("id") Long id);
  @Query("select coalesce(sum(l.outstandingPrincipal),0) from Loan l where l.client.dni=:dni and l.status='ACTIVO'") java.math.BigDecimal pendingCapitalByDni(@Param("dni") String dni);
  @Query("select coalesce(sum(l.principal),0) from Loan l where l.responsibleDni=:dni and l.status='ACTIVO'") java.math.BigDecimal pendingOriginalCapitalByDni(@Param("dni") String dni);

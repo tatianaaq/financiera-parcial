@@ -88,7 +88,7 @@ import java.time.LocalDate;
  int number; LocalDate dueDate;
  BigDecimal principalDue, interestDue, insuranceDue;
  BigDecimal principalPaid=BigDecimal.ZERO, interestPaid=BigDecimal.ZERO, insurancePaid=BigDecimal.ZERO;
- @Column(nullable=false) boolean lateFeeEnabled;
+ @Column(nullable=false) boolean lateFeeEnabled=true;
  @Column(nullable=false) BigDecimal lateFeeBalance=BigDecimal.ZERO;
  @Column(nullable=false) BigDecimal lateFeePaid=BigDecimal.ZERO;
  LocalDate lateFeeResumeOn;

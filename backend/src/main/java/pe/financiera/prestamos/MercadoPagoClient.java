@@ -150,15 +150,14 @@ class MercadoPagoClient {
         JsonNode json = parseJson(response.getBody());
 
         String id = json.path("id").asText("");
+        // Este cliente utiliza Orders API (/v1/orders). Para este flujo se debe
+        // utilizar exclusivamente checkout_url; init_point pertenece al flujo
+        // anterior de preferencias y no debe usarse como fallback silencioso.
         String checkoutUrl = json.path("checkout_url").asText("");
-        if (checkoutUrl.isBlank()) {
-            checkoutUrl = json.path("init_point").asText("");
-        }
-        if (checkoutUrl.isBlank()) {
-            checkoutUrl = json.path("sandbox_init_point").asText("");
-        }
         if (id.isBlank() || checkoutUrl.isBlank()) {
-            throw new RestClientException("Mercado Pago no devolvió el identificador y checkout_url de la orden.");
+            throw new RestClientException(
+                    "Mercado Pago no devolvió id y checkout_url para la orden de Checkout Pro."
+            );
         }
 
         return new MercadoPagoOrderResult(id, checkoutUrl);
