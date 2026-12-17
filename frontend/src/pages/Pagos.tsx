@@ -323,14 +323,6 @@ function ComprobantePago({
   const issuerName =
     import.meta.env.VITE_EMISOR_RAZON_SOCIAL
     || 'PRÉSTAMOS CASTILLO';
-
-  const issuerRuc =
-    import.meta.env.VITE_EMISOR_RUC
-    || 'Por configurar';
-
-  const issuerAddress =
-    import.meta.env.VITE_EMISOR_DIRECCION
-    || 'Domicilio fiscal por configurar';
   
   const aCentimos = (valor: unknown) =>
     Math.round(Number(valor ?? 0) * 100);
@@ -396,13 +388,11 @@ const formatoTributario = (centimos: number) =>
         <header className="sunat-header">
           <div className="sunat-emitter">
             <h2>{issuerName}</h2>
-            <p>{issuerAddress}</p>
             <p>Sucursal: {loan.agency}</p>
             <p>PERÚ</p>
           </div>
 
           <div className="sunat-document-box">
-            <strong>RUC: {issuerRuc}</strong>
             <h3>{documentTitle}</h3>
             <strong>{documentNumber}</strong>
           </div>

@@ -1346,3 +1346,43 @@
         page-break-inside: avoid;
     }
 }
+
+/* Marco exterior del comprobante */
+.payment-print-receipt.sunat-receipt {
+    border: 1.5px solid #222 !important;
+    border-radius: 0 !important;
+    padding: 28px !important;
+    box-sizing: border-box;
+    background: #ffffff;
+}
+
+/* Cuadro del tipo de comprobante y numeración */
+.sunat-document-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 12px;
+    min-height: 110px;
+    padding: 18px;
+    border: 1.5px solid #222;
+    box-sizing: border-box;
+}
+
+.sunat-document-box > * {
+    margin: 0;
+    text-align: center;
+}
+
+/* Marco y márgenes al imprimir el PDF */
+@media print {
+    body > .payment-print-overlay
+    .payment-print-receipt.sunat-receipt {
+        border: 1.5px solid #222 !important;
+        border-radius: 0 !important;
+        padding: 8mm !important;
+        box-sizing: border-box !important;
+        width: 100% !important;
+    }
+}
