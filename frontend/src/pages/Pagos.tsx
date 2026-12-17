@@ -256,26 +256,36 @@ function ComprobantePago({
   loan: Loan;
   onClose: () => void;
 }) {
-  const isFactura =
-    loan.documentType === 'RUC10'
-    || loan.documentType === 'RUC20';
+  const tipoDocumento = String(
+    loan.documentType ?? 'DNI'
+).trim().toUpperCase();
+
+const isFactura = [
+    'RUC',
+    'RUC10',
+    'RUC20'
+].includes(tipoDocumento);
+
+const tituloComprobante = isFactura
+    ? 'FACTURA'
+    : 'BOLETA DE VENTA';
+
+const numeroComprobante =
+    `${isFactura ? 'F001' : 'B001'}-${String(payment.id).padStart(8, '0')}`;
+
+const nombreReceptor = isFactura
+    ? loan.companyName || loan.client
+    : loan.client;
+
+const documentoReceptor =
+    loan.borrowerDocument || loan.dni;
 
   const documentTitle = isFactura
     ? 'FACTURA'
     : 'BOLETA DE VENTA';
 
-  const series = isFactura ? 'F001' : 'B001';
-
   const correlativo =
     String(payment.id).padStart(8, '0');
-
-  const documentNumber = `${series}-${correlativo}`;
-
-  const clientDocument =
-    loan.borrowerDocument || loan.dni;
-
-  const clientName =
-    loan.companyName || loan.client;
 
   const amount = Number(payment.amount);
 
@@ -392,10 +402,12 @@ const formatoTributario = (centimos: number) =>
             <p>PERÚ</p>
           </div>
 
-          <div className="sunat-document-box">
-            <h3>{documentTitle}</h3>
-            <strong>{documentNumber}</strong>
-          </div>
+          <div className={`sunat-document-box ${
+    isFactura ? 'sunat-factura' : 'sunat-boleta'
+}`}>
+    <strong>{tituloComprobante}</strong>
+    <span>{numeroComprobante}</span>
+</div>
         </header>
 
         <div className="sunat-client-data">
@@ -404,15 +416,19 @@ const formatoTributario = (centimos: number) =>
             {dateLabel(payment.paidAt)}
           </p>
 
-          <p>
-            <strong>Señor(es):</strong>
-            {clientName}
-          </p>
+          <div>
+    <strong>
+        {isFactura ? 'Razón social:' : 'Señor(es):'}
+    </strong>
+    <span>{nombreReceptor}</span>
+</div>
 
-          <p>
-            <strong>{isFactura ? 'RUC:' : 'DNI:'}</strong>
-            {clientDocument}
-          </p>
+<div>
+    <strong>
+        {isFactura ? 'RUC:' : 'DNI:'}
+    </strong>
+    <span>{documentoReceptor}</span>
+</div>
 
           <p>
             <strong>Tipo de moneda:</strong>
@@ -1081,7 +1097,7 @@ export function Pagos({
           <div className="payments-section-title"><div><span className="payments-step">03</span><h4>Historial de pagos</h4></div><span className="payments-history-count">{history.length} registros</span></div>
           {historyError && <div className="payments-error" role="alert">No se pudo cargar el historial: {historyError}</div>}
           <div className="payments-table-wrap"><table className="payments-table"><thead><tr><th>Fecha</th><th>Cuota</th><th>Método</th><th>Importe</th><th>Referencia</th><th>Estado</th><th>Comprobante</th></tr></thead>
-            <tbody>{history.length ? history.map(payment => <tr key={payment.id}><td>{dateLabel(payment.paidAt)}</td><td>{payment.installmentNumber ? `Cuota ${payment.installmentNumber}` : `#${payment.installmentId}`}</td><td>{modeLabel(payment.method)}</td><td><strong>{money(payment.amount)}</strong></td><td>{payment.reference || '—'}</td><td><span className="payments-status">{payment.status}</span></td><td>{payment.receipt?.startsWith('http') ? <a href={payment.receipt} target="_blank" rel="noreferrer">Ver adjunto ↗</a> : payment.receipt ? <span title={payment.receipt}>Adjunto guardado</span> : null}<button type="button" className="payments-receipt-button" disabled={!selectedLoan} onClick={() => selectedLoan && setReceiptInfo({ payment, loan: selectedLoan })}>Imprimir constancia</button></td></tr>) : <tr><td colSpan={7} className="payments-table-empty">Aún no hay pagos registrados para este préstamo.</td></tr>}</tbody>
+            <tbody>{history.length ? history.map(payment => <tr key={payment.id}><td>{dateLabel(payment.paidAt)}</td><td>{payment.installmentNumber ? `Cuota ${payment.installmentNumber}` : `#${payment.installmentId}`}</td><td>{modeLabel(payment.method)}</td><td><strong>{money(payment.amount)}</strong></td><td>{payment.reference || '—'}</td><td><span className="payments-status">{payment.status}</span></td><td>{payment.receipt?.startsWith('http') ? <a href={payment.receipt} target="_blank" rel="noreferrer">Ver adjunto ↗</a> : payment.receipt ? <span title={payment.receipt}>Adjunto guardado</span> : null}<button type="button" className="payments-receipt-button" disabled={!selectedLoan} onClick={() => selectedLoan && setReceiptInfo({ payment, loan: selectedLoan })}>Imprimir comprobante</button></td></tr>) : <tr><td colSpan={7} className="payments-table-empty">Aún no hay pagos registrados para este préstamo.</td></tr>}</tbody>
           </table></div>
         </section>
         {receiptInfo && createPortal(

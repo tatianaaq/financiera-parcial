@@ -1386,3 +1386,25 @@
         width: 100% !important;
     }
 }
+
+.sunat-document-box.sunat-boleta,
+.sunat-document-box.sunat-factura {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 14px;
+    min-height: 110px;
+}
+
+.sunat-document-box.sunat-factura strong {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+.sunat-document-box.sunat-boleta strong {
+    font-size: 16px;
+    font-weight: 800;
+}
