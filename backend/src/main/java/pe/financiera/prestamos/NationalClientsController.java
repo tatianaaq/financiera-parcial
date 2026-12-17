@@ -77,7 +77,7 @@ class NationalClientsController {
                 l.outstandingPrincipal,
                 l.installments,
                 l.disbursedAt,
-                l.status, l.documentType, l.borrowerDocument, l.borrowerName
+                LoanCollectionStatus.forLoan(l, byLoanId.getOrDefault(l.id, List.of()), LoanCalendar.todayInLima()), l.documentType, l.borrowerDocument, l.borrowerName
         )).toList();
 
         return new NationalClientResult(client.id, client.dni, client.names, client.surnames, client.active,

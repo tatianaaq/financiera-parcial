@@ -22,10 +22,20 @@ import java.util.List;
 @Configuration @EnableMethodSecurity
 class SecurityConfig {
  @Bean PasswordEncoder passwordEncoder(){return new BCryptPasswordEncoder();}
- @Bean UserDetailsService userDetailsService(UserRepository users){return username->users.findByUsername(username).map(u->User.withUsername(u.username).password(u.password).roles(u.role).disabled(!u.enabled).build()).orElseThrow(()->new UsernameNotFoundException("Usuario no encontrado"));}
+ @Bean UserDetailsService userDetailsService(UserRepository users){return username->users.findByUsername(username).map(u->{String role=u.role==null?"":u.role.trim().toUpperCase(java.util.Locale.ROOT);if(role.startsWith("ROLE_"))role=role.substring(5);return User.withUsername(u.username).password(u.password).roles(role).disabled(!u.enabled).build();}).orElseThrow(()->new UsernameNotFoundException("Usuario no encontrado"));}
  @Bean CorsConfigurationSource corsConfigurationSource(@Value("${app.cors.allowed-origins:}") String allowedOrigins){
   CorsConfiguration configuration=new CorsConfiguration();
-  configuration.setAllowedOrigins(Arrays.stream(allowedOrigins.split(",")).map(String::trim).filter(origin->!origin.isEmpty()).toList());
+  // Conserva los orígenes explícitos de producción y permite cualquier puerto
+  // únicamente para los hosts loopback usados por Vite en desarrollo local.
+  List<String> allowedOriginPatterns=new java.util.ArrayList<>(
+    Arrays.stream(allowedOrigins.split(","))
+      .map(String::trim)
+      .filter(origin->!origin.isEmpty())
+      .toList()
+  );
+  allowedOriginPatterns.add("http://localhost:*");
+  allowedOriginPatterns.add("http://127.0.0.1:*");
+  configuration.setAllowedOriginPatterns(allowedOriginPatterns);
   configuration.setAllowedMethods(List.of("GET","POST","PUT","PATCH","DELETE","OPTIONS"));
   configuration.setAllowedHeaders(List.of("Authorization","Content-Type","Accept","Origin","x-signature","x-request-id"));
   configuration.setAllowCredentials(false);

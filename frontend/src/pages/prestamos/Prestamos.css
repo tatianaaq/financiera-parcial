@@ -1387,8 +1387,8 @@
 }
 
 
-/* MERCADO PAGO - GENERACIÓN Y VISUALIZACIÓN DEL QR */
-.prestamos-qr-generar-btn {
+/* Acción para abrir el formulario de pago de una cuota */
+.prestamos-pagar-btn {
   min-width: 94px;
   padding: 8px 11px;
   border: 1px solid #c8dcf4;
@@ -1402,14 +1402,9 @@
   transition: background .15s ease, border-color .15s ease;
 }
 
-.prestamos-qr-generar-btn:hover:not(:disabled) {
+.prestamos-pagar-btn:hover {
   border-color: #8eb8e8;
   background: #e1efff;
-}
-
-.prestamos-qr-generar-btn:disabled {
-  opacity: .6;
-  cursor: wait;
 }
 
 .prestamos-qr-sin-accion {
@@ -1663,4 +1658,192 @@
   .mercadopago-payment-footer button {
     width: 100%;
   }
+}
+
+/* Confirmación central después de registrar un préstamo. */
+#modal.loan-created-modal .finance-modal-body {
+  padding: 28px 30px 30px;
+}
+
+.loan-created-confirmation {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.loan-created-check {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #e7f7ed;
+  color: #16834a;
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.loan-created-confirmation h4 {
+  margin: 0;
+  color: #183657;
+  font-size: 19px;
+}
+
+.loan-created-confirmation p {
+  margin: 0 0 8px;
+  color: #6c7f95;
+  font-size: 13px;
+}
+
+.loan-created-confirmation button {
+  min-width: 210px;
+}
+
+
+/* Alerta modal de prioridad de pago: sustituye el aviso inline por una ventana con Aceptar. */
+#modal.loan-priority-modal .finance-modal-body {
+  padding: 26px 30px 30px;
+}
+
+.loan-priority-confirmation {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+  text-align: center;
+}
+
+.loan-priority-symbol {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #fff3df;
+  color: #a65b08;
+  font-size: 30px;
+  font-weight: 800;
+}
+
+.loan-priority-confirmation h4 {
+  margin: 0;
+  color: #183657;
+  font-size: 18px;
+}
+
+.loan-priority-confirmation p {
+  max-width: 360px;
+  margin: 0 0 7px;
+  color: #6c7f95;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.loan-priority-confirmation button {
+  min-width: 180px;
+}
+
+
+/* AJUSTES VISUALES v2 · tabla principal y cronograma */
+.prestamos-total strong {
+  color: #123f78;
+  font-size: 13px;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
+
+.prestamos-nuevo .prestamos-panel-principal .prestamos-table tbody tr:nth-child(even) td {
+  background: #fcfdff;
+}
+
+.prestamos-nuevo .prestamos-panel-principal .prestamos-table tbody tr:hover td {
+  background: #f4f8ff;
+}
+
+.prestamos-table tbody td,
+.prestamos-table thead th {
+  vertical-align: middle;
+}
+
+.prestamos-crono-tabla .prestamos-table {
+  min-width: 980px;
+}
+
+.prestamos-crono-tabla .prestamos-table th:nth-child(4),
+.prestamos-crono-tabla .prestamos-table th:nth-child(5),
+.prestamos-crono-tabla .prestamos-table th:nth-child(6),
+.prestamos-crono-tabla .prestamos-table th:nth-child(7),
+.prestamos-crono-tabla .prestamos-table th:nth-child(8),
+.prestamos-crono-tabla .prestamos-table th:nth-child(9),
+.prestamos-crono-tabla .prestamos-table td:nth-child(4),
+.prestamos-crono-tabla .prestamos-table td:nth-child(5),
+.prestamos-crono-tabla .prestamos-table td:nth-child(6),
+.prestamos-crono-tabla .prestamos-table td:nth-child(7),
+.prestamos-crono-tabla .prestamos-table td:nth-child(8),
+.prestamos-crono-tabla .prestamos-table td:nth-child(9) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.prestamos-crono-tabla .prestamos-table td:nth-child(10),
+.prestamos-crono-tabla .prestamos-table th:nth-child(10) {
+  text-align: left;
+}
+
+.prestamos-crono-tabla .prestamos-table strong {
+  color: #143b70;
+}
+
+.prestamos-main-header,
+.prestamos-list-heading,
+.prestamos-tabla-encabezado {
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .prestamos-panel-principal {
+    padding-inline: 16px;
+  }
+}
+
+
+/* REQUISITO 2 · el semáforo prevalece sobre cualquier zebra/hover de tabla.
+   El color se aplica a TODAS las celdas de la fila según el estado real de la cuota. */
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.vencida > td {
+  background-color: #fff0f0 !important;
+  color: #713535;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.vence-hoy > td {
+  background-color: #fff6cf !important;
+  color: #6d5300;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.vence-semana > td {
+  background-color: #eaf7ee !important;
+  color: #285b3b;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.pagada > td {
+  background-color: #202328 !important;
+  border-color: #363b43;
+  color: #ffffff !important;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.pagada > td strong {
+  color: #ffffff !important;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.pagada > td .prestamos-cuota-estado {
+  background: #111418;
+  color: #ffffff;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.vencida > td:first-child {
+  border-left: 4px solid #d9363e;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.vence-hoy > td:first-child {
+  border-left: 4px solid #e3b923;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.vence-semana > td:first-child {
+  border-left: 4px solid #2e9e5b;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.pagada > td:first-child {
+  border-left: 4px solid #111418;
 }

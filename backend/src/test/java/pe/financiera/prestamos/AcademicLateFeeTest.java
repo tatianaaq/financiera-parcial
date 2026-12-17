@@ -35,6 +35,28 @@ class AcademicLateFeeTest {
     @LocalServerPort int port;
 
     @Test
+    void longOverdueLateFeeIsSimpleDailyAndNeverCompounds() {
+        Installment first = new Installment();
+        first.lateFeeEnabled = true;
+        first.dueDate = LocalDate.of(2025, 12, 20);
+        first.principalDue = new BigDecimal("1.89");
+        first.interestDue = new BigDecimal("0.27");
+
+        // 362 días x 1% de S/ 2.16 = S/ 7.8192 -> S/ 7.82.
+        // El cálculo compuesto habría arrojado aproximadamente S/ 77.05.
+        assertMoney("7.82", InstallmentLateFee.pending(first, LocalDate.of(2026, 12, 17)));
+
+        Installment last = new Installment();
+        last.lateFeeEnabled = true;
+        last.dueDate = LocalDate.of(2026, 5, 19);
+        last.principalDue = new BigDecimal("2.10");
+        last.interestDue = new BigDecimal("0.05");
+
+        // 212 días x 1% de S/ 2.15 = S/ 4.558 -> S/ 4.56.
+        assertMoney("4.56", InstallmentLateFee.pending(last, LocalDate.of(2026, 12, 17)));
+    }
+
+    @Test
     void paymentApiPausesLateFeeAndCashCarriesOver() {
         TestRestTemplate advisor = rest.withBasicAuth("asesor.trujillo", "AcademicTest123!");
         String api = "http://localhost:" + port + "/api";
@@ -94,7 +116,7 @@ class AcademicLateFeeTest {
         LocalDate paymentDate = LocalDate.of(2026, 12, 16);
 
         assertEquals(new BigDecimal("2.00"), InstallmentLateFee.pending(row, paymentDate));
-        InstallmentLateFee.applyPayment(row, paymentDate, BigDecimal.ZERO);
+        InstallmentLateFee.applyPayment(row, paymentDate, BigDecimal.ZERO, true);
         row.principalPaid = new BigDecimal("40.00");
 
         assertEquals(LocalDate.of(2027, 1, 1), row.lateFeeResumeOn);
@@ -102,4 +124,64 @@ class AcademicLateFeeTest {
         assertEquals(new BigDecimal("62.60"), row.outstandingOn(LocalDate.of(2027, 1, 1)));
         assertEquals(new BigDecimal("63.20"), row.outstandingOn(LocalDate.of(2027, 1, 2)));
     }
+
+
+    @Test
+    void decemberPartialPaymentFreezesTenSolesAndResumesOnReducedBalanceInJanuary() {
+        Installment row = new Installment();
+        row.lateFeeEnabled = true;
+        row.dueDate = LocalDate.of(2026, 12, 6);
+        row.principalDue = new BigDecimal("100.00");
+        LocalDate paymentDate = LocalDate.of(2026, 12, 16);
+
+        assertMoney("10.00", InstallmentLateFee.pending(row, paymentDate));
+
+        // El pago parcial se asigna primero al capital; el remanente disponible
+        // para mora es cero, pero el saldo de mora calculado queda congelado.
+        InstallmentLateFee.applyPayment(row, paymentDate, BigDecimal.ZERO, true);
+        row.principalPaid = new BigDecimal("40.00");
+
+        assertEquals(LocalDate.of(2027, 1, 1), row.lateFeeResumeOn);
+        assertMoney("10.00", InstallmentLateFee.pending(row, LocalDate.of(2026, 12, 31)));
+        assertMoney("10.60", InstallmentLateFee.pending(row, LocalDate.of(2027, 1, 1)));
+        assertMoney("11.20", InstallmentLateFee.pending(row, LocalDate.of(2027, 1, 2)));
+    }
+
+
+    @Test
+    void payingOnlyAccruedLateFeeDoesNotPauseDailyAccrualOnUnchangedInstallmentBalance() {
+        Installment row = new Installment();
+        row.lateFeeEnabled = true;
+        row.dueDate = LocalDate.of(2026, 12, 6);
+        row.principalDue = new BigDecimal("100.00");
+        LocalDate paymentDate = LocalDate.of(2026, 12, 16);
+
+        assertMoney("10.00", InstallmentLateFee.pending(row, paymentDate));
+        InstallmentLateFee.applyPayment(row, paymentDate, new BigDecimal("5.00"), false);
+
+        assertEquals(paymentDate.plusDays(1), row.lateFeeResumeOn);
+        assertMoney("5.00", InstallmentLateFee.pending(row, LocalDate.of(2026, 12, 16)));
+        assertMoney("6.00", InstallmentLateFee.pending(row, LocalDate.of(2026, 12, 17)));
+    }
+
+
+    @Test
+    void payingLateFeeAfterAnAmortizationDoesNotCancelTheMonthlyPause() {
+        Installment row = new Installment();
+        row.lateFeeEnabled = true;
+        row.dueDate = LocalDate.of(2026, 12, 6);
+        row.principalDue = new BigDecimal("100.00");
+        LocalDate amortizationDate = LocalDate.of(2026, 12, 16);
+
+        InstallmentLateFee.applyPayment(row, amortizationDate, BigDecimal.ZERO, true);
+        row.principalPaid = new BigDecimal("40.00");
+
+        InstallmentLateFee.applyPayment(
+                row, LocalDate.of(2026, 12, 20), new BigDecimal("1.00"), false);
+
+        assertEquals(LocalDate.of(2027, 1, 1), row.lateFeeResumeOn);
+        assertMoney("9.00", InstallmentLateFee.pending(row, LocalDate.of(2026, 12, 31)));
+        assertMoney("9.60", InstallmentLateFee.pending(row, LocalDate.of(2027, 1, 1)));
+    }
+
 }
