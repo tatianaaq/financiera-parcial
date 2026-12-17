@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { isJudicialInstallment } from '../utils/judicialStatus';
 import { api, money } from '../api/api';
 import type { Installment, Loan, Me } from '../types/models';
 import './Pagos.css';
@@ -63,11 +64,12 @@ function todayInLimaIso() {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
-type InstallmentVisualState = 'overdue' | 'today' | 'week' | 'paid' | 'upcoming';
+type InstallmentVisualState = 'judicial' | 'overdue' | 'today' | 'week' | 'paid' | 'upcoming';
 
 function installmentVisualState(row: Installment): InstallmentVisualState {
   if (row.status === 'PAGADA' || Number(row.outstanding) <= 0) return 'paid';
 
+  if (isJudicialInstallment(row)) return 'judicial';
   const dueDate = String(row.dueDate ?? '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 'upcoming';
 
@@ -90,6 +92,7 @@ function installmentVisualState(row: Installment): InstallmentVisualState {
 }
 
 function installmentVisualLabel(state: InstallmentVisualState) {
+  if (state === 'judicial') return 'Judicial';
   if (state === 'overdue') return 'Morosa';
   if (state === 'today') return 'Vence hoy';
   if (state === 'week') return 'Esta semana';
@@ -100,7 +103,7 @@ function installmentVisualLabel(state: InstallmentVisualState) {
 function installmentOverdueDays(row: Installment) {
   const dueDate = String(row.dueDate ?? '').slice(0, 10);
   const today = todayInLimaIso();
-  if (installmentVisualState(row) !== 'overdue') return 0;
+  if (!['overdue', 'judicial'].includes(installmentVisualState(row))) return 0;
   const due = Date.parse(`${dueDate}T00:00:00Z`);
   const now = Date.parse(`${today}T00:00:00Z`);
   return Math.max(0, Math.round((now - due) / 86400000));
@@ -138,6 +141,7 @@ function checkoutStatusIsTerminal(status?: string) {
 }
 
 function installmentAlertLabel(loan: Loan) {
+  if (loan.status === 'JUDICIAL') return 'Judicial';
   if (loan.status === 'PAGADO' || loan.status === 'PAGADA' || loan.installmentAlert === 'PAGADA') return 'Pagada';
   if (loan.installmentAlert === 'MOROSO' || loan.hasOverdueInstallments) return 'Moroso';
   if (loan.installmentAlert === 'VENCE_HOY' || loan.hasDueToday) return 'Vence hoy';
@@ -147,6 +151,7 @@ function installmentAlertLabel(loan: Loan) {
 
 function installmentAlertClass(loan: Loan) {
   const alert = installmentAlertLabel(loan);
+  if (alert === 'Judicial') return 'judicial';
   if (alert === 'Pagada') return 'paid';
   if (alert === 'Moroso') return 'overdue';
   if (alert === 'Vence hoy') return 'today';
@@ -214,6 +219,7 @@ export function Pagos({
   const installmentLegendItems = useMemo(() => {
     const presentStates = new Set(installments.map(installmentVisualState));
     return [
+      { state: 'judicial' as const, className: 'judicial', label: 'Judicial' },
       { state: 'overdue' as const, className: 'overdue', label: 'Moroso' },
       { state: 'today' as const, className: 'today', label: 'Vence hoy' },
       { state: 'week' as const, className: 'week', label: 'Esta semana' },
@@ -599,7 +605,7 @@ export function Pagos({
                       <td>{dateLabel(row.dueDate)}</td>
                       <td>
                         <span className={`payments-installment-state ${visualState}`}>{installmentVisualLabel(visualState)}</span>
-                        {visualState === 'overdue' && <small className="payments-overdue-days"> · {overdueDays} días</small>}
+                        {(visualState === 'overdue' || visualState === 'judicial') && <small className="payments-overdue-days"> · {overdueDays} días</small>}
                       </td>
                       <td>{money(installmentBaseBalance(row))}</td>
                       <td>{lateFee > 0 ? money(lateFee) : '—'}</td>

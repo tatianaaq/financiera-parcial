@@ -1847,3 +1847,13 @@
 .prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.pagada > td:first-child {
   border-left: 4px solid #111418;
 }
+
+.prestamos-estado.judicial, .prestamos-alerta-cuotas.judicial,
+.prestamos-cuota-estado.judicial { background: #eee4ff; color: #6935a8; }
+.prestamos-leyenda-colores .color-judicial { background: #8050bd; }
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.judicial > td {
+  background-color: #f2eaff !important; color: #57318a;
+}
+.prestamos-crono-tabla .prestamos-table tbody tr.prestamos-cuota-fila.judicial > td:first-child {
+  border-left: 4px solid #8050bd;
+}

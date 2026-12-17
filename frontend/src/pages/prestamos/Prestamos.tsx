@@ -27,6 +27,7 @@ import {
 
 import type { LinkedDocument } from '../clientes/RucLookup';
 import { loanIdentity } from '../../utils/loanIdentity';
+import { isJudicialInstallment } from '../../utils/judicialStatus';
 import { CronogramaImprimible } from './CronogramaImprimible';
 import { ContratoPrestamo } from './ContratoPrestamo';
 import { Pagos } from '../Pagos';
@@ -171,6 +172,7 @@ function installmentColorClass(row: Installment): string {
   // El pago tiene prioridad: una cuota cancelada siempre es negra.
   if (row.status === 'PAGADA' || Number(row.outstanding) <= 0) return 'pagada';
 
+  if (isJudicialInstallment(row)) return 'judicial';
   const dueDate = String(row.dueDate || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 'sin-alerta';
 
@@ -186,6 +188,7 @@ function installmentColorClass(row: Installment): string {
 }
 
 function loanAlertClass(loan: Loan): string {
+  if (loan.status === 'JUDICIAL') return 'judicial';
   if (loan.installmentAlert) {
     const alert = loan.installmentAlert.toLowerCase().replace(/_/g, '-');
     return alert === 'al-dia' ? 'sin-alerta' : alert;
@@ -199,6 +202,7 @@ function loanAlertClass(loan: Loan): string {
 
 function loanAlertText(loan: Loan): string {
   const alert = loanAlertClass(loan);
+  if (alert === 'judicial') return 'Judicial';
   if (alert === 'moroso') return 'Moroso';
   if (alert === 'vence-hoy') return 'Vence hoy';
   if (alert === 'vence-semana') return 'Vence esta semana';
@@ -246,6 +250,7 @@ function installmentDisplayText(row: Installment): string {
   const color = installmentColorClass(row);
   if (color === 'vence-hoy') return 'Vence hoy';
   if (color === 'vence-semana') return 'Vence esta semana';
+  if (color === 'judicial') return 'Judicial';
   if (color === 'vencida') return 'Morosa';
   if (color === 'pagada') return 'Pagada';
   return installmentStatusText(row.status);
@@ -606,6 +611,7 @@ export function Prestamos({
       .sort((a, b) => b.id - a.id);
 
   const visibleLoanLegendItems = [
+    { key: 'judicial', className: 'color-judicial', label: 'Judicial' },
     { key: 'moroso', className: 'color-moroso', label: 'Moroso' },
     { key: 'vence-hoy', className: 'color-hoy', label: 'Vence hoy' },
     { key: 'vence-semana', className: 'color-semana', label: 'Vence esta semana' },
@@ -1098,7 +1104,7 @@ export function Prestamos({
                     className={`prestamos-estado ${
                         selectedLoan.status === 'ACTIVO'
                             ? 'activo'
-                            : 'finalizado'
+                            : selectedLoan.status === 'JUDICIAL' ? 'judicial' : 'finalizado'
                     }`}
                 >
                 {loanStatusText(selectedLoan.status)}

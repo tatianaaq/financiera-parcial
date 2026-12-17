@@ -1010,3 +1010,13 @@
   background: #111418;
   color: #ffffff;
 }
+
+.payments-installment-state.judicial, .payments-alert-pill.judicial { background: #eee4ff; color: #6935a8; }
+.payments-page-embedded .payments-installments-table tbody tr.payments-installment-row.judicial > td {
+  background: #f2eaff; color: #57318a;
+}
+.payments-page-embedded .payments-installments-table tbody tr.payments-installment-row.judicial > td:first-child {
+  border-left-color: #8050bd;
+}
+
+.payments-installments-legend .judicial, .payments-alert-legend .judicial { background: #eee4ff; color: #6935a8; }

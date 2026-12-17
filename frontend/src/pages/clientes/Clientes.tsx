@@ -21,6 +21,7 @@ import { Modal } from '../../components/Modal';
 import { RucLookup, type LinkedDocument } from './RucLookup';
 import type { NationalClient } from './NationalClientSearch';
 import { loanIdentity } from '../../utils/loanIdentity';
+import { isJudicialInstallment } from '../../utils/judicialStatus';
 import './Clientes.css';
 
 type DniLookup = {
@@ -118,6 +119,8 @@ function statusName(status: string): string {
             return 'Vinculado';
         case 'INACTIVO':
             return 'Inactivo';
+        case 'JUDICIAL':
+            return 'Judicial';
         case 'MOROSO':
             return 'Moroso';
         default:
@@ -500,13 +503,14 @@ export function Clientes({
                     ? `?agencyId=${encodeURIComponent(agencyId)}`
                     : '';
 
-            const [clientData, loanData] = await Promise.all([
+            const [clientData, loanData, judicialData] = await Promise.all([
                 api<Client[]>(`/clients${agencyQuery}`),
-                api<Loan[]>(`/loans${agencyQuery}`)
+                api<Loan[]>(`/loans${agencyQuery}`),
+                api<Loan[]>(`/loans?portfolioFilter=JUDICIAL${agencyQuery ? '&' + agencyQuery.slice(1) : ''}`)
             ]);
 
             setClients(clientData);
-            setLoans(loanData);
+            setLoans(Array.from(new Map([...loanData, ...judicialData].map(loan => [loan.id, loan])).values()));
 
             try {
                 const links = await api<LinkedDocument[]>(
@@ -616,6 +620,8 @@ export function Clientes({
         );
     }
 
+    const judicialDocuments = new Set(loans.filter(loan => loan.status === 'JUDICIAL').map(getLoanDocument));
+
     // PERSONAS Y RUC VINCULADOS
     const entries: DirectoryEntry[] = [
         ...clients.map(client => {
@@ -632,6 +638,8 @@ export function Clientes({
                 credits,
                 status: !client.active
                     ? 'INACTIVO'
+                    : judicialDocuments.has(client.dni)
+                        ? 'JUDICIAL'
                     : credits > 0
                         ? 'AL_DIA'
                         : 'SIN_CREDITOS',
@@ -658,7 +666,7 @@ export function Clientes({
                 phone: '',
                 credits:
                     documentCounts.get(link.documentNumber) ?? 0,
-                status: 'VINCULADO',
+                status: judicialDocuments.has(link.documentNumber) ? 'JUDICIAL' : 'VINCULADO',
                 agency:
                     clients.find(
                         client => client.id === link.clientId
@@ -1295,7 +1303,9 @@ export function Clientes({
                                         <td>
                         <span
                             className={`clientes-estado ${
-                                item.status === 'MOROSO'
+                                item.status === 'JUDICIAL'
+                                    ? 'judicial'
+                                    : item.status === 'MOROSO'
                                     ? 'moroso'
                                     : item.status === 'INACTIVO'
                                         ? 'inactivo'
@@ -1491,10 +1501,10 @@ export function Clientes({
                                   className={`clientes-loan-state ${
                                       loan.status === 'ACTIVO'
                                           ? 'activo'
-                                          : 'finalizado'
+                                          : loan.status === 'JUDICIAL' ? 'judicial' : 'finalizado'
                                   }`}
                               >
-                                {loan.status}
+                                {loan.status === 'JUDICIAL' ? 'Judicial' : loan.status}
                               </span>
                                                     </td>
 
@@ -1616,10 +1626,10 @@ export function Clientes({
                                         className={`clientes-loan-state ${
                                             schedule.loan.status === 'ACTIVO'
                                                 ? 'activo'
-                                                : 'finalizado'
+                                                : schedule.loan.status === 'JUDICIAL' ? 'judicial' : 'finalizado'
                                         }`}
                                     >
-                    {schedule.loan.status}
+                    {schedule.loan.status === 'JUDICIAL' ? 'Judicial' : schedule.loan.status}
                   </span>
                                 </div>
 
@@ -1711,14 +1721,16 @@ export function Clientes({
                                                 <td>
                             <span
                                 className={`clientes-installment-state ${
-                                    row.status === 'PAGADA'
+                                    isJudicialInstallment(row)
+                                        ? 'judicial'
+                                        : row.status === 'PAGADA'
                                         ? 'pagada'
                                         : row.status === 'VENCIDA'
                                             ? 'vencida'
                                             : 'pendiente'
                                 }`}
                             >
-                              {row.status}
+                              {isJudicialInstallment(row) ? 'Judicial' : row.status}
                             </span>
                                                 </td>
                                             </tr>

@@ -1076,3 +1076,7 @@ dialog.clientes-schedule-modal,
   #modal.ruc-consult-modal .document-lookup-form { grid-template-columns: 1fr; }
   #modal.ruc-consult-modal .document-lookup-form button { width: 100%; }
 }
+
+.clientes-estado.judicial, .clientes-loan-state.judicial, .clientes-installment-state.judicial {
+    background: #eee4ff; color: #6935a8;
+}
